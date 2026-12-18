@@ -111,7 +111,9 @@ export const docs: Record<Lang, DocSection[]> = {
       title: 'Canlı veri',
       body: (
         <>
-          <p><strong>Canlı veri</strong> ekranındaki <strong>Filo özeti</strong>, son beş dakikada GPS köprüsüne konum gönderen araçları ve kaçının tarifedeki bir seferle eşleştiğini gösterir. Ekran açık ve görünürken özet ve duyurular 30 saniyede bir yenilenir. Son güncelleme saati panelin veriyi okuduğu zamandır.</p>
+          <p><strong>Canlı veri</strong> ekranındaki <strong>Filo özeti</strong>, son beş dakikada GPS köprüsüne konum gönderen araçları ve kaçının tarifedeki bir seferle eşleştiğini gösterir. Takip kapalıyken özet, ekran görünür olduğu sürece 30 saniyede bir yenilenir.</p>
+          <p><strong>Filoyu göster</strong> ile listeyi ve haritayı açın. Ekran görünürken araçlar ve özet 15 saniyede bir yenilenir. Harici GTFS-RT kaynaklarındaki araçlar bu görünüme dahil edilmez. <strong>Konum zamanı</strong> aracın bildirim saatini, <strong>Son güncelleme</strong> ise sunucudan alınan son listenin zamanını gösterir.</p>
+          <p>Araç koduyla arayın veya hat ve sefer eşleşmesine göre filtreleyin. Haritada tüm sayfalardaki sonuçlar görünür. Sayılı bir kümeyi seçerek yakınlaşın. Bir aracı listeden veya haritadan seçtiğinizde yakın durağı ve tahmini zaman farkını görebilirsiniz. <strong>Tümünü göster</strong> ile filtreye uyan araçları yeniden kadraja alın. Dar ekranlarda <strong>Liste</strong> ve <strong>Harita</strong> arasında geçiş yapabilirsiniz. Harita açılamazsa araç listesi kullanılabilir.</p>
           <p>GPS ve harici GTFS-RT ayarlarını <strong>Veri bağlantıları</strong> bölümünden açabilirsiniz.</p>
           <ul>
             <li><strong>Yolcu duyuruları:</strong> gecikme, güzergâh değişikliği veya durdurulan seferler için tüm kuruma, belirli bir hatta ya da durağa duyuru yazın. Duyuru rota motoru yeniden kurulmadan hemen rota sonuçlarında ve kurumun açık GTFS-RT adresinde görünür.</li>
@@ -366,7 +368,9 @@ chmod 700 backup.sh restore.sh
       title: 'Live data',
       body: (
         <>
-          <p>In <strong>Live data</strong>, the <strong>Fleet overview</strong> shows how many vehicles sent positions to the GPS bridge in the last five minutes and how many matched scheduled trips. The overview and alerts refresh every 30 seconds while visible. The update time shows when the panel last read the data.</p>
+          <p>In <strong>Live data</strong>, the <strong>Fleet overview</strong> shows how many vehicles sent positions to the GPS bridge in the last five minutes and how many matched scheduled trips. With tracking closed, the overview refreshes every 30 seconds while visible.</p>
+          <p>Choose <strong>Show fleet</strong> to open the list and map. Vehicles and totals refresh every 15 seconds while visible. Vehicles from external GTFS-RT sources are excluded. <strong>Position time</strong> is the time of the vehicle report. <strong>Last updated</strong> is the time of the latest successful snapshot.</p>
+          <p>Search by vehicle ID or filter by line and trip match. The map includes every page of results. Select a numbered cluster to zoom in. Select a vehicle in either view to see its nearby stop and estimated schedule deviation. Choose <strong>Show all</strong> to fit the filtered results. On smaller screens, switch between <strong>List</strong> and <strong>Map</strong>. If the map cannot load, the list remains available.</p>
           <p>Open <strong>Data connections</strong> to configure GPS and external GTFS-RT.</p>
           <ul>
             <li><strong>Passenger alerts:</strong> post an immediate notice for delays, detours or suspended service on the whole agency, a line or a stop. Riders see it right away in route results and on the agency’s public GTFS-RT address without rebuilding the routing engine.</li>

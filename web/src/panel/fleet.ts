@@ -20,3 +20,22 @@ export function filterVehicles<T extends Pick<AdminVehicle, 'id' | 'routeId' | '
     (match === 'all' || (match === 'matched') === !!vehicle.tripId),
   )
 }
+
+export const FLEET_PAGE_SIZE = 50
+
+export function vehiclePage(results: Pick<AdminVehicle, 'id'>[], selectedId: string | null, page: number) {
+  const index = selectedId === null ? -1 : results.findIndex(v => v.id === selectedId)
+  if (index >= 0) return Math.floor(index / FLEET_PAGE_SIZE) + 1
+  return Math.min(page, Math.max(1, Math.ceil(results.length / FLEET_PAGE_SIZE)))
+}
+
+export function fleetPoints(vehicles: Pick<AdminVehicle, 'id' | 'latitude' | 'longitude' | 'tripId'>[], selectedId: string | null = null) {
+  return {
+    type: 'FeatureCollection' as const,
+    features: vehicles.map(v => ({
+      type: 'Feature' as const,
+      geometry: { type: 'Point' as const, coordinates: [v.longitude, v.latitude] },
+      properties: { id: v.id, matched: !!v.tripId, selected: Number(v.id === selectedId) },
+    })),
+  }
+}

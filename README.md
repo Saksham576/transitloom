@@ -350,6 +350,10 @@ This rebuilds the exact earlier data with the same checks as any publish. Schedu
 
 ## Live data
 
+In **Live data**, choose **Show fleet** to see the agency’s GPS bridge reports from the last five minutes. The list and map refresh every 15 seconds while visible. They exclude vehicles from external GTFS-RT sources. **Position time** is the report timestamp, while **Last updated** refers to the latest successful snapshot.
+
+Search by vehicle ID or filter by line and trip match. Select a vehicle in either view to see its nearby stop and estimated deviation from the timetable. The map covers every page of results. Select a numbered cluster to zoom in or **Show all** to reset the view. On smaller screens, switch between **List** and **Map**. If the map cannot load, the list remains available.
+
 Each feed supports three live-data sources on the panel's **Live data** tab, alone or combined:
 
 - **Passenger alerts:** operators can publish immediate service alerts (delays, detours, suspended or modified service) for the whole agency, a line or a stop, with an optional end time. Alerts appear at once on `/v1/plan` legs and as GTFS-RT `Alert` entities on `/feeds/<feed id>/gtfs-rt` without rebuilding the routing engine.

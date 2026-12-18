@@ -1,11 +1,16 @@
-import { useState } from 'react'
-import { BusFront, ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { BusFront, ChevronDown, ChevronLeft, ChevronRight, List, Map as MapIcon, RefreshCw } from 'lucide-react'
 import { locale, t } from '../i18n'
 import type { AdminVehicle } from './adminApi'
-import { filterVehicles, positionAgeMs, type TripMatch } from './fleet'
+import { FLEET_PAGE_SIZE, filterVehicles, positionAgeMs, vehiclePage, type TripMatch } from './fleet'
 import { RecordSearch } from './TransitBrowser'
 
-const PAGE_SIZE = 50
+const screenQuery = '(max-width: 860px)'
+function subscribeScreen(notify: () => void) {
+  const media = window.matchMedia(screenQuery)
+  media.addEventListener('change', notify)
+  return () => media.removeEventListener('change', notify)
+}
 
 function speed(kmh: number | null) {
   return kmh === null ? t('Unknown') : t('{speed} km/h', { speed: kmh.toLocaleString(locale(), { maximumFractionDigits: 1 }) })
@@ -55,17 +60,42 @@ export function FleetTracker({ vehicles, asOf, elapsedMs }: Props) {
   const [selected, setSelected] = useState<string | null>(null)
   const [page, setPage] = useState(1)
 
+  const compact = useSyncExternalStore(subscribeScreen, () => window.matchMedia(screenQuery).matches, () => true)
+  const [mapOpen, setMapOpen] = useState(false)
+  const [FleetMap, setFleetMap] = useState<typeof import('./FleetMap').default | null>(null)
+  const [failed, setFailed] = useState(false)
+  const listButton = useRef<HTMLButtonElement>(null)
+  const unavailable = useCallback(() => {
+    setFailed(true)
+    setMapOpen(false)
+    listButton.current?.focus({ preventScroll: true })
+  }, [])
+
   const lines = new Map<string, string>()
   const byLine = new Intl.Collator(locale(), { numeric: true })
   for (const vehicle of vehicles) {
     if (vehicle.routeId) lines.set(vehicle.routeId, vehicle.routeLabel ?? vehicle.routeId)
   }
   const results = filterVehicles(vehicles, query, route, match)
-  const pages = Math.max(1, Math.ceil(results.length / PAGE_SIZE))
-  const current = Math.min(page, pages)
-  const visible = results.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)
+  const pages = Math.max(1, Math.ceil(results.length / FLEET_PAGE_SIZE))
+  const current = vehiclePage(results, selected, page)
+  const visible = results.slice((current - 1) * FLEET_PAGE_SIZE, current * FLEET_PAGE_SIZE)
   const filtered = !!query || !!route || match !== 'all'
-  const missing = selected && !vehicles.some(v => v.id === selected)
+  const chosen = visible.find(v => v.id === selected)
+  const missing = selected && !chosen && !vehicles.some(v => v.id === selected)
+  const showMap = !failed && (!compact || mapOpen)
+  const showList = !compact || !showMap
+
+  const loadMap = showMap && results.length > 0 && !FleetMap
+  useEffect(() => {
+    if (!loadMap) return
+    let current = true
+    import('./FleetMap').then(
+      module => { if (current) setFleetMap(() => module.default) },
+      () => { if (current) unavailable() },
+    )
+    return () => { current = false }
+  }, [loadMap, unavailable])
 
   function changePage(next: number) {
     setPage(next)
@@ -107,35 +137,62 @@ export function FleetTracker({ vehicles, asOf, elapsedMs }: Props) {
             </button>)}
         </div>
       </div>
+      {compact && results.length > 0 && <div className="segments fleet-modes" role="group" aria-label={t('Vehicle view')}>
+        <button ref={listButton} type="button" className={showList ? 'segment selected' : 'segment'}
+          aria-pressed={showList} onClick={() => setMapOpen(false)}>
+          <List size={16} aria-hidden="true" />{t('List')}
+        </button>
+        <button type="button" className={showMap ? 'segment selected' : 'segment'}
+          aria-pressed={showMap} disabled={failed} onClick={() => setMapOpen(true)}>
+          <MapIcon size={16} aria-hidden="true" />{t('Map')}
+        </button>
+      </div>}
+      {failed && <p className="notice fleet-failure" role="status">
+        {t('Map unavailable. You can still use the vehicle list.')}
+        <button type="button" className="secondary" onClick={() => { setFailed(false); setMapOpen(true) }}>{t('Try again')}</button>
+      </p>}
       {missing && <p className="record-empty" role="status">{t('No current position for {id}.', { id: selected })}</p>}
       {!results.length && <div className="fleet-empty">
         <p>{filtered ? t('No vehicles match these filters.') : t('Only positions from the vehicle GPS bridge appear here.')}</p>
         {filtered && <button type="button" className="secondary" onClick={() => filter('', '', 'all')}>{t('Clear filters')}</button>}
       </div>}
-      {results.length > 0 && <ul className="record-rows fleet-rows" key={current}>
-        {visible.map(v => {
-          const expanded = selected === v.id
-          return (
-            <li key={v.id} ref={expanded ? revealSelection : undefined}>
-              <button type="button" className="record-option fleet-row" aria-expanded={expanded}
-                onClick={() => setSelected(expanded ? null : v.id)}>
-                <strong>{v.id}</strong>
-                <span className="fleet-line">{v.routeId ? t('Line {line}', { line: v.routeLabel ?? v.routeId }) : '—'}</span>
-                <span className={v.tripId ? 'badge badge-ok' : 'badge badge-warning'}>{v.tripId ? t('Matched') : t('Unmatched')}</span>
-                <span className="fleet-speed">{speed(v.speedKmh)}</span>
-                <time className="muted" dateTime={v.recordedAt}>{age(positionAgeMs(v.recordedAt, asOf, elapsedMs))}</time>
-                <ChevronDown size={16} aria-hidden="true" />
-              </button>
-              {expanded && <VehicleDetails vehicle={v} />}
-            </li>
-          )
-        })}
-      </ul>}
-      {pages > 1 && <div className="record-pages">
-        <button type="button" className="ghost" aria-label={t('Previous')} disabled={current <= 1} onClick={() => changePage(current - 1)}><ChevronLeft size={18} aria-hidden="true" /></button>
-        <span>{t('Page {page} of {pages}', { page: current, pages })}</span>
-        <button type="button" className="ghost" aria-label={t('Next')} disabled={current >= pages} onClick={() => changePage(current + 1)}><ChevronRight size={18} aria-hidden="true" /></button>
-      </div>}
+      <div className={failed ? 'fleet-browser no-map' : 'fleet-browser'} hidden={!results.length}>
+        <div className="fleet-list" hidden={!showList}>
+          <ul className="record-rows fleet-rows" key={current}>
+            {visible.map(v => {
+              const expanded = selected === v.id
+              return (
+                <li key={v.id} ref={expanded && showList ? revealSelection : undefined}>
+                  <button type="button" className="record-option fleet-row" aria-expanded={expanded}
+                    onClick={() => { setPage(current); setSelected(expanded ? null : v.id) }}>
+                    <strong>{v.id}</strong>
+                    <span className="fleet-line">{v.routeId ? t('Line {line}', { line: v.routeLabel ?? v.routeId }) : '—'}</span>
+                    <span className={v.tripId ? 'badge badge-ok' : 'badge badge-warning'}>{v.tripId ? t('Matched') : t('Unmatched')}</span>
+                    <span className="fleet-speed">{speed(v.speedKmh)}</span>
+                    <time className="muted" dateTime={v.recordedAt}>{age(positionAgeMs(v.recordedAt, asOf, elapsedMs))}</time>
+                    <ChevronDown size={16} aria-hidden="true" />
+                  </button>
+                  {expanded && <VehicleDetails vehicle={v} />}
+                </li>
+              )
+            })}
+          </ul>
+          {pages > 1 && <div className="record-pages">
+            <button type="button" className="ghost" aria-label={t('Previous')} disabled={current <= 1} onClick={() => changePage(current - 1)}><ChevronLeft size={18} aria-hidden="true" /></button>
+            <span>{t('Page {page} of {pages}', { page: current, pages })}</span>
+            <button type="button" className="ghost" aria-label={t('Next')} disabled={current >= pages} onClick={() => changePage(current + 1)}><ChevronRight size={18} aria-hidden="true" /></button>
+          </div>}
+        </div>
+        {!failed && (showMap || FleetMap) && results.length > 0 && <div className="fleet-map-pane" hidden={!showMap}>
+          {FleetMap
+            ? <FleetMap vehicles={results} selectedId={chosen?.id ?? null} onSelect={setSelected} onUnavailable={unavailable} />
+            : <p className="record-empty" role="status">{t('Loading the map…')}</p>}
+          {compact && chosen && <>
+            <strong className="fleet-map-id">{chosen.id}</strong>
+            <VehicleDetails vehicle={chosen} />
+          </>}
+        </div>}
+      </div>
     </section>
   )
 }
