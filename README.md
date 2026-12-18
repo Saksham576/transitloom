@@ -491,6 +491,14 @@ docker run -d --name transitloom-gotest -e POSTGRES_PASSWORD=test -p 5434:5432 p
 TRANSITLOOM_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5434/postgres go test ./...
 ```
 
+To run the optional vehicle API pilot, use the same test database. It creates a synthetic timetable and two private agencies, serves vehicle JSON over local HTTPS and checks 0, 1, 500 and 2,000 vehicles per agency. No agency credentials or GPS devices are needed.
+
+```bash
+TRANSITLOOM_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5434/postgres go test -tags pilot -count=1 -v -run '^TestPilot' ./internal/vehiclepull
+```
+
+The load test runs 30 paired pulls per case with the wait between pulls removed. It times local HTTP responses for five concurrent panel readers after each pull. The disconnect test runs on real timers for about 45 seconds. The longer outage and 30-minute freshness tests use a virtual clock. Read the accuracy counts in the verbose output before choosing a feed. A passing run checks the test setup and baseline behavior. Deliberately delayed buses, incorrect trip IDs and off-duty vehicles can still produce incorrect matches.
+
 The web app's tests, lint and build:
 
 ```bash
