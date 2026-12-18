@@ -96,6 +96,36 @@ func TestVehicleMatchesTripOnSchedule(t *testing.T) {
 	}
 }
 
+func TestSnapshotKeepsNamesFromEachPublishedSchedule(t *testing.T) {
+	store, _, path := newTestStore(t)
+	store.Upsert("feed", path, []VehicleReport{report("a", 38.4189, 27.1287)})
+
+	next := maps.Clone(sampleGTFS)
+	next["routes.txt"] = "route_id,route_short_name,route_long_name,route_type\nR1,,New Line,1\nR2,,,1\n"
+	next["stops.txt"] = strings.ReplaceAll(next["stops.txt"], "Konak", "New Stop")
+	newPath := filepath.Join(t.TempDir(), "next.zip")
+	writeZip(t, newPath, next)
+	store.Upsert("feed", newPath, []VehicleReport{
+		{ID: "c", Line: "R2", Latitude: 41, Longitude: 29},
+		{ID: "b", TripID: "T1", Latitude: 38.4189, Longitude: 27.1287},
+	})
+
+	asOf, positions := store.Snapshot("feed")
+	if !asOf.Equal(t0) || len(positions) != 3 {
+		t.Fatalf("snapshot at %v with %d vehicles", asOf, len(positions))
+	}
+	for i, want := range []struct{ id, label, stop string }{
+		{"a", "M1", "Konak"},
+		{"b", "New Line", "New Stop"},
+		{"c", "R2", ""},
+	} {
+		v := positions[i]
+		if v.ID != want.id || v.RouteLabel != want.label || v.CurrentStopName != want.stop {
+			t.Errorf("got %q, %q, %q, want %+v", v.ID, v.RouteLabel, v.CurrentStopName, want)
+		}
+	}
+}
+
 func TestVehicleOutsideTripWindowIsNotMatched(t *testing.T) {
 	store, now, path := newTestStore(t)
 	*now = time.Date(2026, 11, 25, 5, 0, 0, 0, time.UTC) // 08:00 local, an hour before T1

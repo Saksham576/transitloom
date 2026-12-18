@@ -131,9 +131,16 @@ func (s *Store) Upsert(feedID, zipPath string, reports []VehicleReport) (accepte
 
 // Active returns the feed's positions that are not stale, sorted by vehicle ID.
 func (s *Store) Active(feedID string) []Vehicle {
+	_, positions := s.Snapshot(feedID)
+	return positions
+}
+
+// Snapshot returns the time used to expire reports and the remaining positions sorted by vehicle ID.
+func (s *Store) Snapshot(feedID string) (time.Time, []Vehicle) {
 	s.mu.Lock()
+	now := s.now()
 	m := s.feeds[feedID]
-	prune(m, s.now())
+	prune(m, now)
 
 	out := make([]Vehicle, 0, len(m))
 	for _, v := range m {
@@ -141,7 +148,7 @@ func (s *Store) Active(feedID string) []Vehicle {
 	}
 	s.mu.Unlock()
 	slices.SortFunc(out, func(a, b Vehicle) int { return strings.Compare(a.ID, b.ID) })
-	return out
+	return now, out
 }
 
 // Counts returns how many of the feed's positions are active and how many of them match a trip.
@@ -208,7 +215,8 @@ func (s *Store) schedule(path string, now time.Time) *schedule {
 // schedule is the part of a published GTFS that matching needs, read once. Methods are safe for concurrent use.
 type schedule struct {
 	zone              *time.Location
-	routeIDs          map[string]bool
+	routeLabels       map[string]string
+	stopNames         map[string]string
 	routesByShortName map[string][]string // keyed by lower-case short name
 	trips             []*trip
 	tripsByID         map[string]*trip
@@ -253,7 +261,10 @@ func loadSchedule(path string) (*schedule, error) {
 	defer zr.Close()
 	z := &zr.Reader
 
-	s := &schedule{routeIDs: map[string]bool{}, routesByShortName: map[string][]string{}, tripsByID: map[string]*trip{}, exceptions: map[int][]exception{}}
+	s := &schedule{
+		routeLabels: map[string]string{}, stopNames: map[string]string{},
+		routesByShortName: map[string][]string{}, tripsByID: map[string]*trip{}, exceptions: map[int][]exception{},
+	}
 
 	var agencyZone string
 	if err := gtfs.Rows(z, "agency.txt", func(r map[string]string) error {
@@ -278,6 +289,7 @@ func loadSchedule(path string) (*schedule, error) {
 		lon, errLon := strconv.ParseFloat(r["stop_lon"], 64)
 		if errLat == nil && errLon == nil {
 			stops[r["stop_id"]] = coord{lat, lon}
+			s.stopNames[r["stop_id"]] = r["stop_name"]
 		}
 		return nil
 	}); err != nil {
@@ -286,7 +298,7 @@ func loadSchedule(path string) (*schedule, error) {
 
 	if err := gtfs.Rows(z, "routes.txt", func(r map[string]string) error {
 		id := r["route_id"]
-		s.routeIDs[id] = true
+		s.routeLabels[id] = cmp.Or(r["route_short_name"], r["route_long_name"], id)
 		if short := r["route_short_name"]; short != "" {
 			key := strings.ToLower(short)
 			s.routesByShortName[key] = append(s.routesByShortName[key], id)
@@ -473,7 +485,7 @@ func (s *batchMatcher) match(v *Vehicle, line, explicitTrip string) {
 	var resolvedRoute string
 	var candidates map[string]bool // nil: any route
 	if line = strings.TrimSpace(line); line != "" {
-		if s.routeIDs[line] {
+		if _, ok := s.routeLabels[line]; ok {
 			resolvedRoute = line
 			candidates = map[string]bool{line: true}
 		} else if routes := s.routesByShortName[strings.ToLower(line)]; len(routes) > 0 {
@@ -529,14 +541,17 @@ func (s *batchMatcher) match(v *Vehicle, line, explicitTrip string) {
 
 	if chosen == nil || chosenStop < 0 {
 		v.RouteID = resolvedRoute
+		v.RouteLabel = s.routeLabels[resolvedRoute]
 		return
 	}
 
 	ms := chosen.stops[chosenStop]
 	v.RouteID = chosen.routeID
+	v.RouteLabel = cmp.Or(s.routeLabels[chosen.routeID], chosen.routeID)
 	v.TripID = chosen.id
 	v.CurrentStopSequence = ms.sequence
 	v.CurrentStopID = ms.stopID
+	v.CurrentStopName = s.stopNames[ms.stopID]
 	if ms.scheduled < 0 {
 		return
 	}

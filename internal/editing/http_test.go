@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/austeralabs/transitloom/internal/platform/httpx"
 	"github.com/austeralabs/transitloom/internal/platform/ids"
 	"github.com/austeralabs/transitloom/internal/publishing"
+	"github.com/austeralabs/transitloom/internal/realtime"
 )
 
 // fakeFeeds is the feeds module as the panel sees it, with its state in memory.
@@ -184,21 +186,23 @@ func (a *fakeAudit) Record(_ context.Context, _, _ string, _ *string, action, _ 
 
 type fakeVehicles struct{}
 
-func (fakeVehicles) Counts(string) (int, int) { return 0, 0 }
+func (fakeVehicles) Counts(string) (int, int)                        { return 0, 0 }
+func (fakeVehicles) Snapshot(string) (time.Time, []realtime.Vehicle) { return time.Time{}, nil }
 
 // harness serves the panel's routes for one signed-in user at a time.
 type harness struct {
-	t     *testing.T
-	m     *Module
-	feeds *fakeFeeds
-	pub   fakePublishing
-	audit *fakeAudit
-	cityA string
-	feedA string
-	feedB string
-	feedX string
-	admin *auth.User
-	usr   *auth.User
+	t        *testing.T
+	m        *Module
+	feeds    *fakeFeeds
+	pub      fakePublishing
+	audit    *fakeAudit
+	vehicles PanelVehicles
+	cityA    string
+	feedA    string
+	feedB    string
+	feedX    string
+	admin    *auth.User
+	usr      *auth.User
 }
 
 // signedInAs puts the user on every request, as accounts' RequireUser does.
@@ -250,6 +254,7 @@ func newHarness(t *testing.T) *harness {
 	h := &harness{t: t, feeds: &fakeFeeds{upstream: map[string]string{}}, audit: &fakeAudit{}, cityA: ids.New()}
 	h.m = New(dbtest.New(t, Migrations()), h.feeds, config.Config{DataDir: t.TempDir()})
 	h.pub = fakePublishing{live: filepath.Join(t.TempDir(), "missing.zip")}
+	h.vehicles = fakeVehicles{}
 	h.feedA = h.addFeed(h.cityA, "Agency A")
 	h.feedB = h.addFeed(h.cityA, "Agency B")
 	h.feedX = h.addFeed(ids.New(), "Other City")
@@ -270,7 +275,7 @@ func (h *harness) addFeed(cityID, name string) string {
 func (h *harness) serve(u *auth.User, method, path string, body any) *httptest.ResponseRecorder {
 	h.t.Helper()
 	mux := http.NewServeMux()
-	h.m.Routes(mux, signedInAs(u), PanelDeps{Feeds: h.feeds, Audit: h.audit, Publishing: h.pub, Vehicles: fakeVehicles{}})
+	h.m.Routes(mux, signedInAs(u), PanelDeps{Feeds: h.feeds, Audit: h.audit, Publishing: h.pub, Vehicles: h.vehicles})
 	var reader io.Reader
 	switch b := body.(type) {
 	case nil:
@@ -355,6 +360,88 @@ func TestEditingAStopIsSavedAndReadBack(t *testing.T) {
 	}
 	if !slices.Contains(h.audit.actions, "edit_stops") {
 		t.Errorf("audit actions = %v, want edit_stops", h.audit.actions)
+	}
+}
+
+func TestPanelVehiclesAccess(t *testing.T) {
+	h := newHarness(t)
+	path := func(id string) string { return "/admin/v1/feeds/" + id + "/vehicles" }
+	for _, tc := range []struct {
+		user *auth.User
+		id   string
+		want int
+	}{
+		{h.usr, h.feedA, http.StatusOK},
+		{h.usr, h.feedB, http.StatusNotFound},
+		{h.usr, h.feedX, http.StatusNotFound},
+		{h.admin, h.feedB, http.StatusOK},
+		{h.admin, h.feedX, http.StatusNotFound},
+		{h.admin, "invalid", http.StatusNotFound},
+		{h.admin, ids.New(), http.StatusNotFound},
+	} {
+		rec := h.serve(tc.user, http.MethodGet, path(tc.id), nil)
+		if rec.Code != tc.want {
+			t.Errorf("%s GET %s: got %d, want %d", tc.user.Role, path(tc.id), rec.Code, tc.want)
+		}
+	}
+	mux := http.NewServeMux()
+	reject := func(http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { httpx.Unauthorized(w) })
+	}
+	h.m.Routes(mux, reject, PanelDeps{Feeds: h.feeds, Vehicles: h.vehicles})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path(h.feedA), nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("signed out: got %d, want 401", rec.Code)
+	}
+}
+
+func TestPanelVehiclesSnapshot(t *testing.T) {
+	h := newHarness(t)
+	now := time.Date(2026, 12, 18, 5, 0, 0, 0, time.UTC)
+	store := realtime.NewStore(func() time.Time { return now })
+	h.vehicles = store
+	zero, speed := float32(0), float32(36)
+	store.Upsert(h.feedA, h.feeds.upstream[h.feedA], []realtime.VehicleReport{
+		{ID: "B", Latitude: 41, Longitude: 29},
+		{ID: "A", Latitude: 39.9, Longitude: 32.8, Bearing: &zero, SpeedKmh: &speed},
+		{ID: "C", Latitude: 41, Longitude: 29, Line: "R1", SpeedKmh: &zero},
+	})
+	store.Upsert(h.feedB, "", []realtime.VehicleReport{{ID: "other"}})
+	base := "/admin/v1/feeds/" + h.feedA
+	decode(t, h.serve(h.usr, http.MethodPut, base+"/routes/R1", map[string]string{"shortName": "Draft"}), http.StatusNoContent, nil)
+
+	now = now.Add(5 * time.Minute)
+	rec := h.serve(h.usr, http.MethodGet, base+"/vehicles", nil)
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Error("live positions must not be cached")
+	}
+	var got, want map[string]any
+	decode(t, rec, http.StatusOK, &got)
+	const expected = `{
+		"asOf":"2026-12-18T05:05:00Z", "source":"gps", "vehicles":[
+			{"id":"A","latitude":39.9,"longitude":32.8,"recordedAt":"2026-12-18T05:00:00Z",
+			 "bearing":0,"speedKmh":36,"routeId":"R1","routeLabel":"5","tripId":"T1",
+			 "stopId":"S1","stopName":"Old","delaySeconds":0},
+			{"id":"B","latitude":41,"longitude":29,"recordedAt":"2026-12-18T05:00:00Z",
+			 "bearing":null,"speedKmh":null,"routeId":null,"routeLabel":null,"tripId":null,
+			 "stopId":null,"stopName":null,"delaySeconds":null},
+			{"id":"C","latitude":41,"longitude":29,"recordedAt":"2026-12-18T05:00:00Z",
+			 "bearing":null,"speedKmh":0,"routeId":"R1","routeLabel":"5","tripId":null,
+			 "stopId":null,"stopName":null,"delaySeconds":null}
+		]
+	}`
+	if err := json.Unmarshal([]byte(expected), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("unexpected vehicle snapshot: %s", rec.Body.String())
+	}
+	now = now.Add(time.Second)
+	var empty struct{ Vehicles []any }
+	decode(t, h.serve(h.usr, http.MethodGet, base+"/vehicles", nil), http.StatusOK, &empty)
+	if empty.Vehicles == nil || len(empty.Vehicles) != 0 {
+		t.Errorf("after five minutes and one second, want [], got %#v", empty.Vehicles)
 	}
 }
 

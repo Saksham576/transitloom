@@ -25,9 +25,11 @@ type Vehicle struct {
 	SpeedMetersPerSecond *float32
 	Timestamp            time.Time
 	RouteID              string
+	RouteLabel           string
 	TripID               string
 	CurrentStopSequence  int
 	CurrentStopID        string
+	CurrentStopName      string
 	DelaySeconds         *int
 	StopUpdates          []StopTimeUpdate
 }

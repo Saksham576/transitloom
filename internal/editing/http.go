@@ -15,6 +15,7 @@ import (
 	"github.com/austeralabs/transitloom/internal/platform/httpx"
 	"github.com/austeralabs/transitloom/internal/platform/ids"
 	"github.com/austeralabs/transitloom/internal/publishing"
+	"github.com/austeralabs/transitloom/internal/realtime"
 )
 
 // PanelFeeds is what the panel's feed endpoints need of the feeds module. The signatures are those of *feeds.Module.
@@ -53,9 +54,10 @@ type PanelPublishing interface {
 	FeedFile(releaseID string, index int, sha256 string) string
 }
 
-// PanelVehicles counts a feed's live vehicles; the realtime store implements it.
+// PanelVehicles reads a feed's live positions from the realtime store.
 type PanelVehicles interface {
 	Counts(feedID string) (active, matched int)
+	Snapshot(feedID string) (time.Time, []realtime.Vehicle)
 }
 
 // PanelDeps are the other modules' parts the panel's endpoints use.
@@ -112,6 +114,7 @@ func (m *Module) Routes(mux *http.ServeMux, requireUser httpx.Middleware, deps P
 	feed("POST /admin/v1/feeds/{feedID}/service-alerts", p.addServiceAlert)
 	feed("DELETE /admin/v1/feeds/{feedID}/service-alerts/{alertID}", p.removeServiceAlert)
 	feed("POST /admin/v1/feeds/{feedID}/vehicle-key", p.createVehicleKey)
+	feed("GET /admin/v1/feeds/{feedID}/vehicles", p.listVehicles)
 	feed("GET /admin/v1/feeds/{feedID}/agency", p.getAgency)
 	feed("PUT /admin/v1/feeds/{feedID}/agency", p.saveAgency)
 	feed("POST /admin/v1/feeds/{feedID}/check", p.check)
