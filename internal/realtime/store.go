@@ -405,7 +405,12 @@ type tripWindow struct {
 // Scan the full timetable once per time bucket, keeping GTFS order for equal scores.
 // Each position still checks the exact time window before choosing a stop.
 func (s *batchMatcher) tripsNear(day, clock int) []*trip {
-	key := tripWindow{day, clock - clock%bucketSeconds}
+	// Round down even for negative clocks just before tomorrow's first trips.
+	start := clock - clock%bucketSeconds
+	if start > clock {
+		start -= bucketSeconds
+	}
+	key := tripWindow{day, start}
 	if trips, ok := s.candidates[key]; ok {
 		return trips
 	}
@@ -439,12 +444,22 @@ func (s *batchMatcher) servicesOn(day int) map[string]bool {
 // A stop at 24:10 belongs to yesterday at 00:12. A cancelled run must not fall
 // back to the same trip a day away and produce a misleading clamped delay.
 func (s *batchMatcher) explicitClock(t *trip, local time.Time, scheduled int) (int, bool) {
-	clock := local.Hour()*3600 + local.Minute()*60 + local.Second()
+	clock := secondsSinceMidnight(local)
 	if scheduled-clock > secondsPerDay/2 {
 		clock += secondsPerDay
 		local = local.AddDate(0, 0, -1)
+	} else if clock-scheduled > secondsPerDay/2 {
+		clock -= secondsPerDay
+		if clock < scheduled-earlyWindow {
+			return 0, false
+		}
+		local = local.AddDate(0, 0, 1)
 	}
 	return clock, s.servicesOn(dayKey(local))[t.serviceID]
+}
+
+func secondsSinceMidnight(local time.Time) int {
+	return local.Hour()*3600 + local.Minute()*60 + local.Second()
 }
 
 // match fills in the route, trip, stop and delay of v. Without a match only the route, if the line names one, is set.
@@ -453,7 +468,7 @@ func (s *batchMatcher) match(v *Vehicle, line, explicitTrip string) {
 		return
 	}
 	local := v.Timestamp.In(s.zone)
-	nowSec := local.Hour()*3600 + local.Minute()*60 + local.Second()
+	var nowSec int
 
 	var resolvedRoute string
 	var candidates map[string]bool // nil: any route
@@ -480,16 +495,19 @@ func (s *batchMatcher) match(v *Vehicle, line, explicitTrip string) {
 		chosen = explicit
 		chosenStop, _ = closestStop(chosen.stops, v.Latitude, v.Longitude, math.MaxFloat64)
 	} else {
-		// Today's service, and yesterday's service running past midnight.
-		today := dayKey(local)
-		yesterday := dayKey(local.AddDate(0, 0, -1))
+		// A report can be for yesterday's late service or tomorrow's early departure.
 		best := math.MaxFloat64
-		for _, c := range []struct{ date, clock int }{{today, nowSec}, {yesterday, nowSec + secondsPerDay}} {
-			for _, t := range s.tripsNear(c.date, c.clock) {
+		current := secondsSinceMidnight(local)
+		for _, offset := range [...]int{0, -1, 1} {
+			clock := current - offset*secondsPerDay
+			if clock < -earlyWindow {
+				continue
+			}
+			for _, t := range s.tripsNear(dayKey(local.AddDate(0, 0, offset)), clock) {
 				if candidates != nil && !candidates[t.routeID] {
 					continue
 				}
-				if c.clock < t.first-earlyWindow || c.clock > t.last+lateWindow {
+				if clock < t.first-earlyWindow || clock > t.last+lateWindow {
 					continue
 				}
 				idx, dist := closestStop(t.stops, v.Latitude, v.Longitude, maxSnapMeters)
@@ -498,12 +516,12 @@ func (s *batchMatcher) match(v *Vehicle, line, explicitTrip string) {
 				}
 				score := dist
 				if at := t.stops[idx].scheduled; at >= 0 {
-					score += math.Abs(float64(c.clock-at)) * 2
+					score += math.Abs(float64(clock-at)) * 2
 				} else {
 					score += 600
 				}
 				if score < best {
-					best, chosen, chosenStop, nowSec = score, t, idx, c.clock
+					best, chosen, chosenStop, nowSec = score, t, idx, clock
 				}
 			}
 		}

@@ -256,6 +256,25 @@ func TestExplicitTripAcrossMidnight(t *testing.T) {
 	}
 }
 
+func TestEarlyVehicleBeforeMidnight(t *testing.T) {
+	// At 23:59 the first trip of tomorrow (00:01) is two minutes early.
+	files := maps.Clone(sampleGTFS)
+	files["stop_times.txt"] = strings.NewReplacer("09:10:00", "00:01:00", "09:20:00", "00:11:00").Replace(files["stop_times.txt"])
+	files["calendar_dates.txt"] = "service_id,date,exception_type\nW,20261125,2\n"
+	path := filepath.Join(t.TempDir(), "gtfs.zip")
+	writeZip(t, path, files)
+	s := NewStore(func() time.Time { return time.Date(2026, 11, 25, 20, 59, 0, 0, time.UTC) })
+	for _, id := range []string{"T1", ""} {
+		r := report("bus", 38.4189, 27.1287)
+		r.TripID = id
+		s.Upsert("feed", path, []VehicleReport{r})
+		v := s.Active("feed")[0]
+		if v.TripID != "T1" || v.DelaySeconds == nil || *v.DelaySeconds != -120 || len(v.StopUpdates) != 2 || v.StopUpdates[0].DelaySeconds != -120 {
+			t.Errorf("explicit %q: want -120s, got %+v", id, v)
+		}
+	}
+}
+
 func TestConcurrentReportsKeepNewest(t *testing.T) {
 	_, _, path := newTestStore(t)
 	started, resume := make(chan struct{}), make(chan struct{})
