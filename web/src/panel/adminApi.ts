@@ -138,12 +138,14 @@ export class AdminError extends Error {
   readonly sequences: string[]
   readonly status?: number
   readonly errorCode?: string
+  readonly report?: VehicleSourceReport
 
-  constructor(message: string, sequences: string[] = [], status?: number, errorCode?: string) {
+  constructor(message: string, sequences: string[] = [], status?: number, errorCode?: string, report?: VehicleSourceReport) {
     super(message)
     this.sequences = sequences
     this.status = status
     this.errorCode = errorCode
+    this.report = report
   }
 }
 
@@ -216,7 +218,9 @@ export class AdminApi {
 
     const problem = await response.json().catch(() => null)
     if (response.status === 403 && problem?.error === 'license_required') throw new LicenseRequiredError(t('This feature needs a license.'), [], response.status)
-    throw new AdminError(problem?.error ? serverText(problem.error) : t('The action could not be completed. Try again.'), problem?.sequences ?? [], response.status, problem?.errorCode)
+    const report = problem?.stats && typeof problem.hasSchedule === 'boolean'
+      ? { stats: problem.stats, hasSchedule: problem.hasSchedule } : undefined
+    throw new AdminError(problem?.error ? serverText(problem.error) : t('The action could not be completed. Try again.'), problem?.sequences ?? [], response.status, problem?.errorCode, report)
   }
 
   login = (email: string, password: string) => this.request<void>('POST', '/login', { email, password })
@@ -288,7 +292,7 @@ export class AdminApi {
   previewRepair = (id: string, kind: RepairKind) => this.request<RepairImpact>('GET', `/feeds/${id}/repairs/preview?kind=${kind}`)
   saveRepairs = (id: string, change: { removeBrokenTrips?: boolean; fixStopTimes?: boolean }) => this.request<void>('PUT', `/feeds/${id}/repairs`, change)
   saveRealtime = (id: string, url: string | null) => this.request<{ reachable: boolean; realtime: boolean }>('PUT', `/feeds/${id}/realtime`, { url })
-  serviceAlerts = (id: string) => this.request<AdminRealtimeState>('GET', `/feeds/${id}/service-alerts`)
+  serviceAlerts = (id: string, signal?: AbortSignal) => this.request<AdminRealtimeState>('GET', `/feeds/${id}/service-alerts`, undefined, signal)
   vehicles = (id: string, signal: AbortSignal) => this.request<AdminFleetSnapshot>('GET', `/feeds/${id}/vehicles`, undefined, signal)
   vehicleSource = (id: string, signal?: AbortSignal) =>
     this.request<SavedVehicleSource | { configured: false }>('GET', `/feeds/${id}/vehicle-source`, undefined, signal)

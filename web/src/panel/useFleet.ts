@@ -2,15 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { AdminError, UnauthorizedError, type AdminApi, type AdminFleetSnapshot } from './adminApi'
 
 type FleetState = {
-  feedId: string | null
   snapshot: AdminFleetSnapshot | null
   receivedAt: number
   refreshing: boolean
   error: 'denied' | 'offline' | null
 }
 
-function empty(feedId: string | null): FleetState {
-  return { feedId, snapshot: null, receivedAt: 0, refreshing: false, error: null }
+function empty(): FleetState {
+  return { snapshot: null, receivedAt: 0, refreshing: false, error: null }
 }
 
 export function accessLost(error: unknown) {
@@ -20,7 +19,7 @@ export function accessLost(error: unknown) {
 export function watchFleet(
   api: Pick<AdminApi, 'vehicles'>, feedId: string, notify: (state: FleetState) => void, onUnauthorized: () => void,
 ) {
-  let state = empty(feedId)
+  let state = empty()
   let pending: AbortController | null = null
   let timer: number
   let timeout: number
@@ -56,7 +55,7 @@ export function watchFleet(
     } catch (error) {
       if (request.signal.aborted) return
       if (accessLost(error)) {
-        update({ ...empty(feedId), error: 'denied' })
+        update({ ...empty(), error: 'denied' })
         if (error instanceof UnauthorizedError) onUnauthorized()
       } else offline()
     } finally {
@@ -89,21 +88,21 @@ export function watchFleet(
   return { refresh, stop }
 }
 
-export function useFleet(api: AdminApi, feedId: string, enabled: boolean, onUnauthorized: () => void) {
-  const scope = enabled ? feedId : null
-  const [state, setState] = useState(() => empty(scope))
+export function useFleet(api: AdminApi, feedId: string, enabled: boolean, onUnauthorized: () => void, sourceVersion: number) {
+  const scope = enabled ? feedId + ':' + sourceVersion : null
+  const [state, setState] = useState(() => ({ scope, data: empty() }))
   const watcher = useRef<ReturnType<typeof watchFleet> | null>(null)
-  if (state.feedId !== scope) setState(empty(scope))
+  if (state.scope !== scope) setState({ scope, data: empty() })
 
   useEffect(() => {
     if (!enabled) return
-    const subscription = watchFleet(api, feedId, setState, onUnauthorized)
+    const subscription = watchFleet(api, feedId, data => setState({ scope, data }), onUnauthorized)
     watcher.current = subscription
     return () => {
       watcher.current = null
       subscription.stop()
     }
-  }, [api, feedId, enabled, onUnauthorized])
+  }, [api, feedId, enabled, onUnauthorized, scope])
 
-  return { ...state, refresh: () => watcher.current?.refresh() }
+  return { ...state.data, refresh: () => watcher.current?.refresh() }
 }

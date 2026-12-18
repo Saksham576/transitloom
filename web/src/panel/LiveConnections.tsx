@@ -3,14 +3,16 @@ import { ChevronDown, Copy, KeyRound, Link2, SatelliteDish, Save } from 'lucide-
 import { t } from '../i18n'
 import { Modal, useConfirm } from './Dialog'
 import { Feedback, useRunner, type EditorProps } from './FeedEditors'
+import { VehicleSourceConnection, type SourceProps } from './VehicleSourceForm'
 import { useLeaveWarning } from './useLeaveWarning'
 
-type Props = EditorProps & { initialUrl: string | null; hasKey?: boolean; onKey: () => void }
+type Props = EditorProps & SourceProps & { initialUrl: string | null; hasKey?: boolean; onKey: () => void }
 
-export function LiveConnections({ hasKey, onKey, initialUrl, ...props }: Props) {
+export function LiveConnections({ hasKey, onKey, initialUrl, currentSource, onSourceChange, onDenied, ...props }: Props) {
   return (
     <section className="record-card live-connections">
       <div className="live-heading"><h3>{t('Data connections')}</h3></div>
+      <VehicleSourceConnection {...props} currentSource={currentSource} onSourceChange={onSourceChange} onDenied={onDenied} />
       {hasKey !== undefined && <details>
         <summary>
           <SatelliteDish size={18} aria-hidden="true" />

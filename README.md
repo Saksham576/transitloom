@@ -350,7 +350,7 @@ This rebuilds the exact earlier data with the same checks as any publish. Schedu
 
 ## Live data
 
-In **Live data**, choose **Show fleet** to see positions from the last five minutes. The fleet summary, list and map use the agency vehicle API when enabled and the GPS bridge otherwise. The list and map refresh every 15 seconds while visible. They exclude vehicles from external GTFS-RT sources. **Position time** is the report timestamp, while **Last updated** refers to the latest panel refresh.
+In **Live data**, choose **Show fleet** to see positions from the last five minutes. The fleet summary, list and map use the agency vehicle API when enabled and the GPS bridge otherwise. The list and map refresh every 15 seconds while visible. They exclude vehicles from external GTFS-RT sources. **Position time** is the report timestamp, while **Panel refreshed at** shows when the panel last received data from the server.
 
 Search by vehicle ID or filter by line and trip match. Select a vehicle in either view to see its nearby stop and estimated deviation from the timetable. The map covers every page of results. Select a numbered cluster to zoom in or **Show all** to reset the view. On smaller screens, switch between **List** and **Map**. If the map cannot load, the list remains available.
 
@@ -362,7 +362,14 @@ The **Live data** tab also manages three sources for passengers. These work inde
 
 ### Managing an agency vehicle API
 
-Each feed can have one private vehicle API. Only the city's administrators and editors assigned to the feed can manage it. Use a signed-in panel session and the following endpoints under `/admin/v1/feeds/{feedID}`.
+Each feed can have one private vehicle API. Only the city's administrators and editors assigned to the feed can manage it.
+
+1. Open **Live data → Data connections → Agency vehicle API**. Enter the public HTTPS address, choose authentication and enter the key in its own field if required. The default polling interval is 30 seconds.
+2. Choose **Test connection** to check the response and trip matches without changing the live fleet. The Transitloom server contacts the agency. Panel refreshes only read the local snapshot.
+3. Select **Use this API for fleet tracking** and choose **Save and enable**. Check **Last successful fetch** and **Next attempt** in the fleet overview. If the agency rejects access, correct the settings and save to resume polling.
+4. Clear the checkbox and save to return to GPS. **Delete connection** also removes the stored credential. Neither action changes passenger feeds.
+
+For programmatic access, use a signed-in panel session and the following endpoints under `/admin/v1/feeds/{feedID}`.
 
 | Method and path | Behavior |
 |---|---|

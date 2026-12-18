@@ -72,6 +72,26 @@
 .live-alert-form textarea { padding: 9px var(--space-3); color: var(--color-foreground); border: 1px solid var(--color-input-border); background: var(--color-card); border-radius: var(--radius-small); font-size: 1rem; font-weight: 400; line-height: 1.4; resize: vertical; }
 .no-alerts, .history-empty { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); text-align: center; padding: var(--space-6) var(--space-4); }
 .no-alerts p { max-width: 46ch; font-size: var(--panel-small); }
+/* The agency source is private to the operator's fleet. */
+.source-health, .source-report { display: grid; gap: var(--space-2); font-size: var(--panel-small); color: var(--color-muted); }
+.source-health { margin: 0 var(--space-5) var(--space-4); }
+.source-times, .source-actions, .source-enable { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.source-times { column-gap: var(--space-4); }
+.source-times > span { display: flex; gap: var(--space-1); flex-wrap: wrap; }
+.source-times time, .source-report dd { font-variant-numeric: tabular-nums; color: var(--color-foreground); font-weight: 580; }
+.source-form fieldset { padding: 0; margin: 0; border: 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.source-form fieldset > p { margin-top: calc(-1 * var(--space-2)); }
+.source-form .field, .source-form input, .source-form select { min-width: 0; }
+.source-form .field > span { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.source-options { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: var(--space-2); align-items: end; }
+.source-options select { font-size: var(--panel-text); }
+.source-enable { padding-top: var(--space-3); border-top: var(--panel-line); font-weight: 580; color: var(--color-foreground); cursor: pointer; flex-wrap: nowrap; }
+.source-enable input { width: 18px; height: 18px; margin: 0; accent-color: var(--color-primary); flex: none; }
+.source-actions > button { flex: 1 1 auto; }
+.source-actions .danger { padding-inline: var(--space-2); }
+.source-report { background: var(--color-muted-surface); padding: var(--space-3); border-radius: var(--radius-small); }
+.source-report dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); margin: 0; }
+.source-report dd { margin: 0; font-size: 1.125rem; }
 .live-connections details + details { border-top: var(--panel-line); }
 .live-connections summary { cursor: pointer; gap: var(--space-3); padding: var(--space-4) var(--space-5); font-weight: 580; }
 .live-connections summary::-webkit-details-marker, .history-event summary::-webkit-details-marker { display: none; }
@@ -116,6 +136,11 @@
   .history-tools .segment { padding-inline: 6px; min-height: 42px; }
 }
 @container (max-width: 560px) {
+  .source-health { margin-inline: var(--space-3); }
+  .source-times { display: grid; justify-items: start; }
+  .source-times > span:not(.badge) { width: 100%; justify-content: space-between; }
+  .source-options { grid-template-columns: minmax(0, 1fr); }
+  .source-options select { font-size: 1rem; }
   .live-refresh { width: 100%; }
   .live-refresh > span { width: 100%; }
   .live-refresh button { flex: 1 1 auto; padding-inline: var(--space-2); }
