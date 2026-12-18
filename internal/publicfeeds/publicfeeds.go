@@ -268,17 +268,30 @@ func (m *Module) pushVehicles(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	zipPath := ""
-	active, err := m.activeFile(r.Context(), feed.CityID, feed.Name)
+	zipPath, err := m.schedulePath(r.Context(), feed)
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return
 	}
-	if active != nil {
-		zipPath = active.Path
-	}
 	accepted, matched := m.vehicles.Upsert(feed.ID, zipPath, reports)
 	httpx.OK(w, vehicleResult{Accepted: accepted, MatchedTrips: matched})
+}
+
+// SchedulePath gives agency snapshots the same published timetable used by GPS pushes.
+func (m *Module) SchedulePath(ctx context.Context, feedID string) (string, error) {
+	feed, err := m.feeds.ByID(ctx, feedID)
+	if err != nil {
+		return "", err
+	}
+	return m.schedulePath(ctx, feed)
+}
+
+func (m *Module) schedulePath(ctx context.Context, feed *feeds.Feed) (string, error) {
+	active, err := m.activeFile(ctx, feed.CityID, feed.Name)
+	if err != nil || active == nil {
+		return "", err
+	}
+	return active.Path, nil
 }
 
 // published returns the feed and its file in the active release when the feed belongs to the city the request's

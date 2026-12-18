@@ -362,7 +362,11 @@ Each feed supports three live-data sources on the panel's **Live data** tab, alo
 
 ### Agency API credentials
 
-The server can store one agency API configuration per feed. Automatic fetching and panel controls are still in development. This setting is optional. Existing GPS pushes and GTFS-RT addresses continue to work without it.
+The server can store one optional agency API configuration per feed. Only `transitloom serve` polls enabled sources. Run a single serving process per installation. Panel controls and management endpoints are still in development. Existing GPS pushes and public GTFS-RT feeds remain separate.
+
+The server reloads enabled sources at startup and checks for changes every 30 seconds. It spreads initial requests over 15 seconds and allows one outstanding request per feed and four in total, including connection tests. Each HTTPS GET has a 10-second deadline. A successful response must be HTTP 200 with `application/json`, at most 5 MiB after decompression and up to 2,000 vehicles. Redirects are rejected.
+
+Successful responses replace the private in-memory list. An explicit `{"vehicles":[]}` clears it. Failed requests preserve the last good positions until five minutes after their measurement times. Polling runs every 15, 30 or 60 seconds. Network and server failures double the interval up to five minutes. For 429 and 503, a [Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3) deadline can extend the wait. A 401 or 403 pauses polling until the configuration changes or the server restarts. Restarting clears the list and retry state.
 
 Use a public HTTPS endpoint on port 443 with no user information, query or fragment. Keep credentials out of the path. The available modes are `none`, `bearer` (`Authorization: Bearer …`) and `apiKey` (`X-API-Key`). A token must contain 1–8,192 printable ASCII characters without spaces. Changing the exact URL or authentication method requires a new credential for authenticated access. Switching to `none` removes the stored credential.
 

@@ -422,6 +422,19 @@ func TestVehiclePushIsAuthenticatedMatchedAndServedInGtfsRt(t *testing.T) {
 	}
 }
 
+func TestAgencySchedulePath(t *testing.T) {
+	f := newFixture(t)
+	for id, want := range map[string]string{f.bus.ID: f.busZip, f.ferry.ID: "", f.foreign.ID: ""} {
+		path, err := f.mod.SchedulePath(t.Context(), id)
+		if err != nil || path != want {
+			t.Fatalf("schedule %s: got %q, want %q, err %v", id, path, want, err)
+		}
+	}
+	if _, err := f.mod.SchedulePath(t.Context(), ids.New()); err != feeds.ErrNotFound {
+		t.Fatalf("unknown feed: %v", err)
+	}
+}
+
 func TestPreparedSnapshotStaysOutOfPublicFeeds(t *testing.T) {
 	f := newFixture(t)
 	body := []byte(`{"vehicles":[
