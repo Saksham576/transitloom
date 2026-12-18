@@ -31,6 +31,7 @@ import (
 	"github.com/austeralabs/transitloom/internal/setup"
 	"github.com/austeralabs/transitloom/internal/site"
 	"github.com/austeralabs/transitloom/internal/updates"
+	"github.com/austeralabs/transitloom/internal/vehiclepull"
 )
 
 // app holds every module, connected. Commands and the server share it.
@@ -50,6 +51,8 @@ type app struct {
 	approval   *approval.Module
 	health     *health.Module
 	updates    *updates.Module
+
+	vehicleCredentials *vehiclepull.Credentials
 }
 
 // open reads the configuration, connects, migrates and builds the modules.
@@ -71,6 +74,11 @@ func open(ctx context.Context) (*app, error) {
 	a.license = license.NewState(pool)
 	a.cities = cities.NewStore(pool, a.license.Licensed)
 	a.feeds = feeds.New(pool, cfg)
+	a.vehicleCredentials, err = vehiclepull.LoadCredentials(cfg.VehicleSourceKeyFile)
+	if err != nil {
+		slog.Warn("vehicle source key file is unavailable or invalid, authenticated vehicle sources are disabled")
+	}
+	a.feeds.VehicleSecrets = a.vehicleCredentials
 	a.accounts = accounts.New(pool, a.cities, a.feeds, cfg)
 	a.vehicles = realtime.NewStore(time.Now)
 	a.editing = editing.New(pool, a.feeds, cfg)

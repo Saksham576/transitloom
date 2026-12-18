@@ -360,6 +360,42 @@ Each feed supports three live-data sources on the panel's **Live data** tab, alo
 - **Vehicle GPS bridge (`POST /v1/realtime/<feed id>/vehicles`):** agencies without an existing GTFS-RT server can push raw vehicle coordinates (`id`, `latitude`, `longitude`, optional `line` or `tripId`, `bearing`, `speedKmh`, `recordedAt`) authenticated with `X-Vehicle-Key`, the feed's own vehicle key that an `admin` or the feed's editor creates on the **Live data** tab. The key is shown once; a new one replaces the old at once. The city's API key is not accepted, so API customers can read routes but never write positions. Transitloom matches each vehicle to an active scheduled trip in the published GTFS, estimates stop-time delays and serves standard GTFS-RT v2.0 `VehiclePosition` and `TripUpdate` entities for 5 minutes after recording. Send `recordedAt` as an RFC 3339 string (for example `2026-11-25T06:12:00Z`). If omitted, the server uses `timestamp` in the same format or, if neither is supplied, the receipt time. Reports more than 5 minutes old, more than 2 minutes ahead of the server, or older than the vehicle’s current position are ignored.
 - **External GTFS-RT address:** a feed can also point to an upstream GTFS-RT URL, read by the routing engine at publish time (publish from the panel to apply a URL change to the engine at once). Trip IDs in the upstream feed must match the published GTFS. When an upstream URL is unreachable, the engine falls back to scheduled times until it answers again; treat engine logs as secret if the URL carries an access key.
 
+### Agency API credentials
+
+The server can store one agency API configuration per feed. Automatic fetching and panel controls are still in development. This setting is optional. Existing GPS pushes and GTFS-RT addresses continue to work without it.
+
+Use a public HTTPS endpoint on port 443 with no user information, query or fragment. Keep credentials out of the path. The available modes are `none`, `bearer` (`Authorization: Bearer …`) and `apiKey` (`X-API-Key`). A token must contain 1–8,192 printable ASCII characters without spaces. Changing the exact URL or authentication method requires a new credential for authenticated access. Switching to `none` removes the stored credential.
+
+Transitloom uses [AES-256-GCM with a random nonce](https://pkg.go.dev/crypto/cipher#NewGCMWithRandomNonce) to bind each encrypted credential to its feed, URL and authentication method. Set `TRANSITLOOM_VEHICLE_SOURCE_KEY_FILE` to a file containing exactly 32 random binary bytes. The server reads it at startup. Without a usable key, authenticated requests fail closed and operators can still disable or remove a source.
+
+For a first installation on Linux, run the following as root. The existence check protects an existing key. Keep an independent, access-controlled backup of the key outside the installation.
+
+```bash
+install -d -m 0700 /etc/transitloom/vehicle-source
+(
+  set -eu
+  umask 077
+  key=/etc/transitloom/vehicle-source/vehicle-source.key
+  test ! -e "$key"
+  openssl rand -out "$key" 32
+  chown 10001:10001 "$key"
+  chmod 0400 "$key"
+)
+```
+
+For the server Compose installation, set `TRANSITLOOM_VEHICLE_SOURCE_KEY_FILE=/run/secrets/vehicle-source.key` in `.env`. Add this read-only file mount to `compose.override.yaml` next to `compose.yaml`, then run `docker compose up -d api`. For a native installation, use the host path and give the service account read access.
+
+```yaml
+services:
+  api:
+    volumes:
+      - /etc/transitloom/vehicle-source/vehicle-source.key:/run/secrets/vehicle-source.key:ro
+```
+
+**Recovery and rotation.** The standard backup includes the database, `.env` and `DATA_DIR`. Store the key and the override separately. Restore the matching key and mount before starting the recovered API. If the key is lost, obtain replacement credentials from each agency. Generating another key alone cannot unlock existing records.
+
+For planned rotation, disable authenticated sources, back up the database and retain its corresponding key separately. Create a fresh key at a new path, update the mount and run `docker compose up -d --force-recreate api`. Save a replacement credential for every affected source, including previously disabled ones. Verify each credential before resuming its original schedule. Revoke superseded tokens and keep previous installation keys only while their backups require them. See the [OWASP guidance on secret rotation and recovery](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html).
+
 ## Feed addresses
 
 Each agency in the running release is served on the city's registered host, with no key:
