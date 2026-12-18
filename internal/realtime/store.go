@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,9 @@ const (
 	maxVehiclesPerFeed = 2000
 	maxSnapMeters      = 1500.0
 	maxUpcomingStops   = 15
+	earlyWindow        = 15 * 60
+	lateWindow         = 30 * 60
+	bucketSeconds      = 15 * 60
 	// scheduleIdle is how long a read schedule is kept without a push using it.
 	scheduleIdle  = 30 * time.Minute
 	defaultZone   = "UTC" // agency.txt must name a zone; a feed without one is read as UTC
@@ -36,7 +40,8 @@ const (
 
 // Store keeps the latest positions per feed in memory and matches them to the published schedule.
 type Store struct {
-	now func() time.Time
+	now      func() time.Time
+	matching chan struct{}
 
 	mu        sync.Mutex
 	feeds     map[string]map[string]Vehicle
@@ -44,29 +49,29 @@ type Store struct {
 }
 
 type cachedSchedule struct {
-	index *schedule
-	used  time.Time
+	load func() (*schedule, error)
+	used time.Time
 }
 
 // NewStore returns an empty store. now is the clock; tests pass a fixed one.
 func NewStore(now func() time.Time) *Store {
-	return &Store{now: now, feeds: map[string]map[string]Vehicle{}, schedules: map[string]*cachedSchedule{}}
+	return &Store{
+		now:       now,
+		matching:  make(chan struct{}, min(4, runtime.GOMAXPROCS(0))),
+		feeds:     map[string]map[string]Vehicle{},
+		schedules: map[string]*cachedSchedule{},
+	}
 }
 
 // Upsert stores the valid reports of a feed, matched against the GTFS zip at zipPath (empty when none is published).
 // It returns how many reports were stored and how many of those matched a trip.
 func (s *Store) Upsert(feedID, zipPath string, reports []VehicleReport) (accepted, matched int) {
-	now := s.now()
-	sched := s.schedule(zipPath, now)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m := s.feeds[feedID]
-	if m == nil {
-		m = map[string]Vehicle{}
-		s.feeds[feedID] = m
-	}
-	prune(m, now)
+	received := s.now()
+	// Bound CPU and temporary memory across simultaneous pushes without blocking readers.
+	s.matching <- struct{}{}
+	defer func() { <-s.matching }()
+	matcher := batchMatcher{schedule: s.schedule(zipPath, received)}
+	positions := make([]Vehicle, 0, len(reports))
 
 	for _, r := range reports {
 		id := strings.TrimSpace(r.ID)
@@ -74,20 +79,12 @@ func (s *Store) Upsert(feedID, zipPath string, reports []VehicleReport) (accepte
 			continue
 		}
 
-		recorded := now
+		recorded := received
 		if r.RecordedAt != nil {
 			recorded = *r.RecordedAt
-			if now.Sub(recorded) > StaleAfter || recorded.Sub(now) > 2*time.Minute {
+			if received.Sub(recorded) > StaleAfter || recorded.Sub(received) > 2*time.Minute {
 				continue
 			}
-		}
-
-		if previous, exists := m[id]; exists {
-			if recorded.Before(previous.Timestamp) {
-				continue
-			}
-		} else if len(m) >= maxVehiclesPerFeed {
-			continue
 		}
 
 		v := Vehicle{ID: id, Latitude: r.Latitude, Longitude: r.Longitude, Timestamp: recorded}
@@ -98,9 +95,32 @@ func (s *Store) Upsert(feedID, zipPath string, reports []VehicleReport) (accepte
 			speed := float32(float64(*r.SpeedKmh) / 3.6)
 			v.SpeedMetersPerSecond = &speed
 		}
-		sched.match(&v, r.Line, r.TripID)
+		matcher.match(&v, r.Line, r.TripID)
+		positions = append(positions, v)
+	}
 
-		m[id] = v
+	// A newer report may have arrived while this batch was being matched.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	m := s.feeds[feedID]
+	if m == nil {
+		m = map[string]Vehicle{}
+		s.feeds[feedID] = m
+	}
+	prune(m, now)
+	for _, v := range positions {
+		if now.Sub(v.Timestamp) > StaleAfter || v.Timestamp.Sub(now) > 2*time.Minute {
+			continue
+		}
+		if previous, exists := m[v.ID]; exists {
+			if v.Timestamp.Before(previous.Timestamp) {
+				continue
+			}
+		} else if len(m) >= maxVehiclesPerFeed {
+			continue
+		}
+		m[v.ID] = v
 		accepted++
 		if v.TripID != "" {
 			matched++
@@ -112,7 +132,6 @@ func (s *Store) Upsert(feedID, zipPath string, reports []VehicleReport) (accepte
 // Active returns the feed's positions that are not stale, sorted by vehicle ID.
 func (s *Store) Active(feedID string) []Vehicle {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	m := s.feeds[feedID]
 	prune(m, s.now())
 
@@ -120,19 +139,23 @@ func (s *Store) Active(feedID string) []Vehicle {
 	for _, v := range m {
 		out = append(out, v)
 	}
+	s.mu.Unlock()
 	slices.SortFunc(out, func(a, b Vehicle) int { return strings.Compare(a.ID, b.ID) })
 	return out
 }
 
 // Counts returns how many of the feed's positions are active and how many of them match a trip.
 func (s *Store) Counts(feedID string) (active, matched int) {
-	for _, v := range s.Active(feedID) {
-		active++
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.feeds[feedID]
+	prune(m, s.now())
+	for _, v := range m {
 		if v.TripID != "" {
 			matched++
 		}
 	}
-	return active, matched
+	return len(m), matched
 }
 
 func prune(m map[string]Vehicle, now time.Time) {
@@ -159,22 +182,26 @@ func (s *Store) schedule(path string, now time.Time) *schedule {
 			delete(s.schedules, p)
 		}
 	}
-	if c := s.schedules[path]; c != nil {
-		c.used = now
-		s.mu.Unlock()
-		return c.index
+	c := s.schedules[path]
+	if c == nil {
+		c = &cachedSchedule{load: sync.OnceValues(func() (*schedule, error) {
+			return loadSchedule(path)
+		})}
+		s.schedules[path] = c
 	}
+	c.used = now
 	s.mu.Unlock()
 
-	index, err := loadSchedule(path)
+	index, err := c.load()
 	if err != nil {
+		s.mu.Lock()
+		if s.schedules[path] == c {
+			delete(s.schedules, path)
+		}
+		s.mu.Unlock()
 		slog.Warn("live vehicles cannot use the published schedule", "error", err)
 		return nil
 	}
-
-	s.mu.Lock()
-	s.schedules[path] = &cachedSchedule{index: index, used: now}
-	s.mu.Unlock()
 	return index
 }
 
@@ -364,14 +391,68 @@ func readStopTimes(z *zip.Reader, stops map[string]coord) (map[string][]stopTime
 	return byTrip, err
 }
 
+// Calendar lookups belong to one push, so concurrent pushes never mutate the shared schedule.
+type batchMatcher struct {
+	*schedule
+	services   map[int]map[string]bool
+	candidates map[tripWindow][]*trip
+}
+
+type tripWindow struct {
+	day, start int
+}
+
+// Scan the full timetable once per time bucket, keeping GTFS order for equal scores.
+// Each position still checks the exact time window before choosing a stop.
+func (s *batchMatcher) tripsNear(day, clock int) []*trip {
+	key := tripWindow{day, clock - clock%bucketSeconds}
+	if trips, ok := s.candidates[key]; ok {
+		return trips
+	}
+	active := s.servicesOn(day)
+	var trips []*trip
+	for _, t := range s.trips {
+		if t.first-earlyWindow >= key.start+bucketSeconds || t.last+lateWindow < key.start {
+			continue
+		}
+		if len(t.stops) > 0 && active[t.serviceID] {
+			trips = append(trips, t)
+		}
+	}
+	if s.candidates == nil {
+		s.candidates = make(map[tripWindow][]*trip)
+	}
+	s.candidates[key] = trips
+	return trips
+}
+
+func (s *batchMatcher) servicesOn(day int) map[string]bool {
+	if s.services == nil {
+		s.services = make(map[int]map[string]bool)
+	}
+	if s.services[day] == nil {
+		s.services[day] = s.activeServices(day)
+	}
+	return s.services[day]
+}
+
+// A stop at 24:10 belongs to yesterday at 00:12. A cancelled run must not fall
+// back to the same trip a day away and produce a misleading clamped delay.
+func (s *batchMatcher) explicitClock(t *trip, local time.Time, scheduled int) (int, bool) {
+	clock := local.Hour()*3600 + local.Minute()*60 + local.Second()
+	if scheduled-clock > secondsPerDay/2 {
+		clock += secondsPerDay
+		local = local.AddDate(0, 0, -1)
+	}
+	return clock, s.servicesOn(dayKey(local))[t.serviceID]
+}
+
 // match fills in the route, trip, stop and delay of v. Without a match only the route, if the line names one, is set.
-func (s *schedule) match(v *Vehicle, line, explicitTrip string) {
-	if s == nil {
+func (s *batchMatcher) match(v *Vehicle, line, explicitTrip string) {
+	if s.schedule == nil {
 		return
 	}
 	local := v.Timestamp.In(s.zone)
-	today := dayKey(local)
-	yesterday := dayKey(local.AddDate(0, 0, -1))
 	nowSec := local.Hour()*3600 + local.Minute()*60 + local.Second()
 
 	var resolvedRoute string
@@ -391,26 +472,28 @@ func (s *schedule) match(v *Vehicle, line, explicitTrip string) {
 
 	var chosen *trip
 	chosenStop := -1
-	if explicit := strings.TrimSpace(explicitTrip); explicit != "" && s.tripsByID[explicit] != nil {
-		chosen = s.tripsByID[explicit]
-		chosenStop, _ = closestStop(chosen.stops, v.Latitude, v.Longitude)
+	var explicit *trip
+	if id := strings.TrimSpace(explicitTrip); id != "" {
+		explicit = s.tripsByID[id]
+	}
+	if explicit != nil {
+		chosen = explicit
+		chosenStop, _ = closestStop(chosen.stops, v.Latitude, v.Longitude, math.MaxFloat64)
 	} else {
 		// Today's service, and yesterday's service running past midnight.
+		today := dayKey(local)
+		yesterday := dayKey(local.AddDate(0, 0, -1))
 		best := math.MaxFloat64
 		for _, c := range []struct{ date, clock int }{{today, nowSec}, {yesterday, nowSec + secondsPerDay}} {
-			active := s.activeServices(c.date)
-			for _, t := range s.trips {
+			for _, t := range s.tripsNear(c.date, c.clock) {
 				if candidates != nil && !candidates[t.routeID] {
 					continue
 				}
-				if !active[t.serviceID] || len(t.stops) == 0 {
+				if c.clock < t.first-earlyWindow || c.clock > t.last+lateWindow {
 					continue
 				}
-				if c.clock < t.first-900 || c.clock > t.last+1800 {
-					continue
-				}
-				idx, dist := closestStop(t.stops, v.Latitude, v.Longitude)
-				if idx < 0 || dist > maxSnapMeters {
+				idx, dist := closestStop(t.stops, v.Latitude, v.Longitude, maxSnapMeters)
+				if idx < 0 {
 					continue
 				}
 				score := dist
@@ -438,6 +521,13 @@ func (s *schedule) match(v *Vehicle, line, explicitTrip string) {
 	v.CurrentStopID = ms.stopID
 	if ms.scheduled < 0 {
 		return
+	}
+	if explicit != nil {
+		var ok bool
+		nowSec, ok = s.explicitClock(chosen, local, ms.scheduled)
+		if !ok {
+			return
+		}
 	}
 
 	delay := min(max(nowSec-ms.scheduled, -600), 7200)
@@ -467,14 +557,16 @@ func (s *schedule) activeServices(day int) map[string]bool {
 	return active
 }
 
-// closestStop returns the index of the stop nearest to the point, or -1 with MaxFloat64 when no stop has coordinates.
-func closestStop(stops []stopTime, lat, lon float64) (int, float64) {
+const metersPerDegreeLat = 111_320.0
+
+// Latitude alone rules out distant stops before the more expensive longitude calculation.
+func closestStop(stops []stopTime, lat, lon, limit float64) (int, float64) {
 	best, bestDist := -1, math.MaxFloat64
 	for i, st := range stops {
-		if !st.hasCoord {
+		if !st.hasCoord || math.Abs(lat-st.lat)*metersPerDegreeLat > min(limit, bestDist) {
 			continue
 		}
-		if d := distanceMeters(lat, lon, st.lat, st.lon); d < bestDist {
+		if d := distanceMeters(lat, lon, st.lat, st.lon); d <= limit && d < bestDist {
 			best, bestDist = i, d
 		}
 	}
@@ -483,7 +575,6 @@ func closestStop(stops []stopTime, lat, lon float64) (int, float64) {
 
 // distanceMeters is an equirectangular approximation, which is close enough for snapping within a kilometre or two.
 func distanceMeters(lat1, lon1, lat2, lon2 float64) float64 {
-	const metersPerDegreeLat = 111_320.0
 	dLat := (lat2 - lat1) * metersPerDegreeLat
 	dLon := (lon2 - lon1) * metersPerDegreeLat * math.Cos((lat1+lat2)*0.5*(math.Pi/180.0))
 	return math.Sqrt(dLat*dLat + dLon*dLon)
