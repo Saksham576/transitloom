@@ -20,6 +20,7 @@ import (
 
 // PanelFeeds is what the panel's feed endpoints need of the feeds module. The signatures are those of *feeds.Module.
 type PanelFeeds interface {
+	sourceStore
 	ByID(ctx context.Context, id string) (*feeds.Feed, error)
 	ByCity(ctx context.Context, cityID string) ([]*feeds.Feed, error)
 	Create(ctx context.Context, cityID, name string) (*feeds.Feed, error)
@@ -62,10 +63,11 @@ type PanelVehicles interface {
 
 // PanelDeps are the other modules' parts the panel's endpoints use.
 type PanelDeps struct {
-	Feeds      PanelFeeds
-	Audit      PanelAudit
-	Publishing PanelPublishing
-	Vehicles   PanelVehicles
+	Feeds          PanelFeeds
+	Audit          PanelAudit
+	Publishing     PanelPublishing
+	Vehicles       PanelVehicles
+	VehicleSources PanelVehicleSources
 }
 
 type panel struct {
@@ -110,11 +112,24 @@ func (m *Module) Routes(mux *http.ServeMux, requireUser httpx.Middleware, deps P
 	feed("GET /admin/v1/feeds/{feedID}/repairs/preview", p.previewRepair)
 	feed("PUT /admin/v1/feeds/{feedID}/repairs", p.saveRepairs)
 	feed("PUT /admin/v1/feeds/{feedID}/realtime", p.saveRealtime)
-	feed("GET /admin/v1/feeds/{feedID}/service-alerts", p.listServiceAlerts)
+	privateFeed := func(pattern string, h feedHandler) {
+		p.feedRoute(mux, func(next http.Handler) http.Handler {
+			protected := requireUser(next)
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				protected.ServeHTTP(w, r)
+			})
+		}, pattern, h)
+	}
+	privateFeed("GET /admin/v1/feeds/{feedID}/service-alerts", p.listServiceAlerts)
 	feed("POST /admin/v1/feeds/{feedID}/service-alerts", p.addServiceAlert)
 	feed("DELETE /admin/v1/feeds/{feedID}/service-alerts/{alertID}", p.removeServiceAlert)
 	feed("POST /admin/v1/feeds/{feedID}/vehicle-key", p.createVehicleKey)
-	feed("GET /admin/v1/feeds/{feedID}/vehicles", p.listVehicles)
+	privateFeed("GET /admin/v1/feeds/{feedID}/vehicles", p.listVehicles)
+	privateFeed("GET /admin/v1/feeds/{feedID}/vehicle-source", p.getVehicleSource)
+	privateFeed("PUT /admin/v1/feeds/{feedID}/vehicle-source", p.saveVehicleSource)
+	privateFeed("DELETE /admin/v1/feeds/{feedID}/vehicle-source", p.deleteVehicleSource)
+	privateFeed("POST /admin/v1/feeds/{feedID}/vehicle-source/test", p.testVehicleSource)
 	feed("GET /admin/v1/feeds/{feedID}/agency", p.getAgency)
 	feed("PUT /admin/v1/feeds/{feedID}/agency", p.saveAgency)
 	feed("POST /admin/v1/feeds/{feedID}/check", p.check)

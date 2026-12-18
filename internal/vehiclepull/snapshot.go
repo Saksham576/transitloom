@@ -10,8 +10,8 @@ import (
 
 // Report is all that a connection test returns. It never includes vehicle identities.
 type Report struct {
-	Stats       Stats
-	HasSchedule bool
+	Stats       Stats `json:"stats"`
+	HasSchedule bool  `json:"hasSchedule"`
 }
 
 type Status struct {

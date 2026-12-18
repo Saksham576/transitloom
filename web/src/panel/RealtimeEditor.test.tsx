@@ -12,3 +12,13 @@ it('does not imply a match rate when the agency has sent no positions', () => {
   expect(html).toContain('No vehicle positions')
   expect(html).not.toContain('%')
 })
+
+it('labels the private fleet and distinguishes waiting for data from an API failure', () => {
+  const waiting = renderToStaticMarkup(<FleetSummary active={0} matched={0} source="agencyApi" state="waiting" />)
+  expect(waiting).toContain('Agency vehicle API')
+  expect(waiting).toContain('Waiting for the first vehicle update.')
+  expect(waiting).not.toContain('GPS bridge')
+  const failed = renderToStaticMarkup(<FleetSummary active={2} matched={1} source="agencyApi" state="error" />)
+  expect(failed).toContain('The agency vehicle API could not be refreshed.')
+  expect(failed).toContain('50%')
+})

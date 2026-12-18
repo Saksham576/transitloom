@@ -26,7 +26,11 @@ var (
 
 // Stats counts measurements before and after filtering. Matching follows decoding.
 type Stats struct {
-	Total, Valid, Stale, Future, Matched int
+	Total   int `json:"total"`
+	Valid   int `json:"valid"`
+	Stale   int `json:"stale"`
+	Future  int `json:"future"`
+	Matched int `json:"matched"`
 }
 
 // Matcher prepares positions without updating the public GPS store.

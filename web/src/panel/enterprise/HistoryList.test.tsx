@@ -23,6 +23,11 @@ it('handles rollbacks, new feeds, and calendar exceptions', () => {
   expect(historyRows(events('edit_routes', 'feed_added'), true)[0].draft).toBe(true)
 })
 
+it('treats vehicle API changes as immediate live data events', () => {
+  const rows = historyRows(events('vehicle_source_saved', 'vehicle_source_disabled', 'vehicle_source_deleted'), true)
+  expect(rows.every(row => row.category === 'live' && !row.draft && row.title !== row.action)).toBe(true)
+})
+
 it('groups events by local day with details and falls back to unknown action names', () => {
   const rows = historyRows(events('add_stops', 'future_event'), true)
   const html = renderToStaticMarkup(<HistoryTimeline rows={rows} />)

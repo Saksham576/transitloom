@@ -121,7 +121,10 @@ func (a *app) routes() http.Handler {
 	a.public.Routes(mux)
 	a.health.Routes(mux, signedIn)
 	a.updates.Routes(mux, signedIn, auth.AdminOnly)
-	a.editing.Routes(mux, signedIn, editing.PanelDeps{Feeds: a.feeds, Audit: a.accounts, Publishing: a.publishing, Vehicles: a.vehicles})
+	a.editing.Routes(mux, signedIn, editing.PanelDeps{
+		Feeds: a.feeds, Audit: a.accounts, Publishing: a.publishing,
+		Vehicles: a.vehicles, VehicleSources: a.vehicleSources,
+	})
 	lines.New(a.editing, a.feeds, a.cities, a.accounts).Routes(mux, signedIn)
 
 	// Enterprise: each feature answers 403 license_required until a license is installed.

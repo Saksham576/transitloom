@@ -28,12 +28,17 @@ import (
 
 // fakeFeeds is the feeds module as the panel sees it, with its state in memory.
 type fakeFeeds struct {
+	sourceStore
 	feeds     []*feeds.Feed
 	checks    map[string]*feeds.Check
 	upstream  map[string]string
 	alerts    []feeds.Alert
 	selection feeds.Selection
 	checked   []string
+}
+
+func (f *fakeFeeds) VehicleSource(context.Context, string) (*feeds.VehicleSource, error) {
+	return nil, feeds.ErrNotFound
 }
 
 func (f *fakeFeeds) ByID(_ context.Context, id string) (*feeds.Feed, error) {

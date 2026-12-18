@@ -153,7 +153,7 @@ export function FleetTracker({ vehicles, asOf, elapsedMs }: Props) {
       </p>}
       {missing && <p className="record-empty" role="status">{t('No current position for {id}.', { id: selected })}</p>}
       {!results.length && <div className="fleet-empty">
-        <p>{filtered ? t('No vehicles match these filters.') : t('Only positions from the vehicle GPS bridge appear here.')}</p>
+        <p>{filtered ? t('No vehicles match these filters.') : t('No current vehicles to display.')}</p>
         {filtered && <button type="button" className="secondary" onClick={() => filter('', '', 'all')}>{t('Clear filters')}</button>}
       </div>}
       <div className={failed ? 'fleet-browser no-map' : 'fleet-browser'} hidden={!results.length}>

@@ -17,7 +17,11 @@ import (
 	"time"
 
 	"github.com/austeralabs/transitloom/internal/cities"
+	"github.com/austeralabs/transitloom/internal/editing"
 	"github.com/austeralabs/transitloom/internal/feeds"
+	"github.com/austeralabs/transitloom/internal/platform/auth"
+	"github.com/austeralabs/transitloom/internal/platform/config"
+	"github.com/austeralabs/transitloom/internal/platform/dbtest"
 	"github.com/austeralabs/transitloom/internal/platform/ids"
 	"github.com/austeralabs/transitloom/internal/realtime"
 	"github.com/austeralabs/transitloom/internal/vehiclepull"
@@ -432,6 +436,89 @@ func TestAgencySchedulePath(t *testing.T) {
 	}
 	if _, err := f.mod.SchedulePath(t.Context(), ids.New()); err != feeds.ErrNotFound {
 		t.Fatalf("unknown feed: %v", err)
+	}
+}
+
+type agencyFetcher struct{}
+
+func (agencyFetcher) Fetch(context.Context, feeds.VehicleSource) ([]byte, error) {
+	at := time.Now().UTC().Format(time.RFC3339)
+	return []byte(`{"vehicles":[
+		{"id":"shared","latitude":38.4189,"longitude":27.1287,"tripId":"T1","recordedAt":"` + at + `"},
+		{"id":"private-only","latitude":0,"longitude":0,"recordedAt":"` + at + `"}
+	]}`), nil
+}
+
+func TestPanelOnlyVehiclesNeverPublished(t *testing.T) {
+	f := newFixture(t)
+	pool := dbtest.New(t, feeds.Migrations(), editing.Migrations())
+	cfg := config.Config{DataDir: t.TempDir()}
+	m := feeds.New(pool, cfg)
+	bus, err := m.Create(t.Context(), f.city.ID, f.bus.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.bus.ID = bus.ID
+	source, err := m.SaveVehicleSource(t.Context(), feeds.VehicleSourceChange{VehicleSourceSettings: feeds.VehicleSourceSettings{
+		FeedID: bus.ID, Enabled: true, URL: "https://203.0.113.8/positions", AuthKind: feeds.AuthNone, IntervalSeconds: 30,
+	}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := vehiclepull.NewRunner(m, f.mod, agencyFetcher{}, f.vehicles)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); runner.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		snap, ok := runner.Snapshot(bus.ID, source.Revision)
+		if ok && !snap.Status.LastSuccessAt.IsZero() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("first poll never completed: %+v", snap.Status)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	admin := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), &auth.User{CityID: f.city.ID, Role: auth.RoleAdmin})))
+		})
+	}
+	editing.New(pool, m, cfg).Routes(f.mux, admin, editing.PanelDeps{Feeds: m, Vehicles: f.vehicles, VehicleSources: runner})
+	upstream := newUpstream(t, 200, realtime.WriteFeedMessage(now, nil, []realtime.Vehicle{{ID: "upstream", Latitude: 1, Longitude: 2, Timestamp: now}}))
+	f.mod.client = plainClient(upstream.srv)
+	for _, gps := range []bool{false, true} {
+		if gps {
+			f.vehicles.Upsert(bus.ID, "", []realtime.VehicleReport{{ID: "shared", Latitude: 41, Longitude: 29}})
+		}
+		rec := f.do("GET", "/admin/v1/feeds/"+bus.ID+"/vehicles", "", nil, "")
+		var panel struct {
+			Source   string
+			Vehicles []struct {
+				ID, TripID string
+				Latitude   float64
+			}
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &panel) != nil || panel.Source != "agencyApi" || len(panel.Vehicles) != 2 || panel.Vehicles[0].ID != "private-only" || panel.Vehicles[1].ID != "shared" || panel.Vehicles[1].Latitude != 38.4189 || panel.Vehicles[1].TripID != "T1" {
+			t.Fatalf("wrong panel fleet: %s", rec.Body)
+		}
+		for _, external := range []bool{false, true} {
+			f.bus.RealtimeURL = nil
+			if external {
+				f.bus.RealtimeURL = ptr(sourceAddress)
+			}
+			for _, suffix := range []string{"", "/vehicle-positions", "/trip-updates"} {
+				resp := f.do("GET", "/feeds/"+bus.ID+"/gtfs-rt"+suffix, "harita.test", nil, "")
+				data := resp.Body.String()
+				positions := suffix != "/trip-updates"
+				if resp.Code != 200 || strings.Contains(data, "private-only") || strings.Contains(data, "T1") ||
+					strings.Contains(data, "tl-vp-shared") != (gps && positions) || strings.Contains(data, "tl-vp-upstream") != (external && positions) {
+					t.Fatalf("unexpected public %q, gps=%v upstream=%v: %q", suffix, gps, external, data)
+				}
+			}
+		}
 	}
 }
 

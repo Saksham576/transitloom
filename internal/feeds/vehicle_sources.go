@@ -110,8 +110,8 @@ func (m *Module) EnabledVehicleSources(ctx context.Context) ([]VehicleSource, er
 	return sources, rows.Err()
 }
 
-// An empty revision only creates. A stale update cannot recreate a deleted source.
-func (m *Module) SaveVehicleSource(ctx context.Context, change VehicleSourceChange, expectedRevision string) (*VehicleSource, error) {
+// PrepareVehicleSource validates and encrypts a draft for a probe or save without writing it.
+func (m *Module) PrepareVehicleSource(ctx context.Context, change VehicleSourceChange, expectedRevision string) (*VehicleSource, error) {
 	s := change.VehicleSourceSettings
 	if !ids.Valid(s.FeedID) || !IsAcceptableVehicleSourceURL(s.URL) ||
 		(s.IntervalSeconds != 15 && s.IntervalSeconds != 30 && s.IntervalSeconds != 60) ||
@@ -154,7 +154,16 @@ func (m *Module) SaveVehicleSource(ctx context.Context, change VehicleSourceChan
 			}
 		}
 	}
-	args := []any{s.FeedID, s.Enabled, s.URL, s.AuthKind, ciphertext, s.IntervalSeconds, ids.New()}
+	return &VehicleSource{VehicleSourceSettings: s, SecretCiphertext: ciphertext, HasSecret: len(ciphertext) > 0}, nil
+}
+
+// An empty revision only creates. A stale update cannot recreate a deleted source.
+func (m *Module) SaveVehicleSource(ctx context.Context, change VehicleSourceChange, expectedRevision string) (*VehicleSource, error) {
+	s, err := m.PrepareVehicleSource(ctx, change, expectedRevision)
+	if err != nil {
+		return nil, err
+	}
+	args := []any{s.FeedID, s.Enabled, s.URL, s.AuthKind, s.SecretCiphertext, s.IntervalSeconds, ids.New()}
 	query := `INSERT INTO feeds.vehicle_sources
 		(feed_id, enabled, url, auth_kind, secret_ciphertext, interval_seconds, revision)
 		VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (feed_id) DO NOTHING`

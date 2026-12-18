@@ -350,19 +350,40 @@ This rebuilds the exact earlier data with the same checks as any publish. Schedu
 
 ## Live data
 
-In **Live data**, choose **Show fleet** to see the agency’s GPS bridge reports from the last five minutes. The list and map refresh every 15 seconds while visible. They exclude vehicles from external GTFS-RT sources. **Position time** is the report timestamp, while **Last updated** refers to the latest successful snapshot.
+In **Live data**, choose **Show fleet** to see positions from the last five minutes. The fleet summary, list and map use the agency vehicle API when enabled and the GPS bridge otherwise. The list and map refresh every 15 seconds while visible. They exclude vehicles from external GTFS-RT sources. **Position time** is the report timestamp, while **Last updated** refers to the latest panel refresh.
 
 Search by vehicle ID or filter by line and trip match. Select a vehicle in either view to see its nearby stop and estimated deviation from the timetable. The map covers every page of results. Select a numbered cluster to zoom in or **Show all** to reset the view. On smaller screens, switch between **List** and **Map**. If the map cannot load, the list remains available.
 
-Each feed supports three live-data sources on the panel's **Live data** tab, alone or combined:
+The **Live data** tab also manages three sources for passengers. These work independently of the panel's fleet selection.
 
 - **Passenger alerts:** operators can publish immediate service alerts (delays, detours, suspended or modified service) for the whole agency, a line or a stop, with an optional end time. Alerts appear at once on `/v1/plan` legs and as GTFS-RT `Alert` entities on `/feeds/<feed id>/gtfs-rt` without rebuilding the routing engine.
 - **Vehicle GPS bridge (`POST /v1/realtime/<feed id>/vehicles`):** agencies without an existing GTFS-RT server can push raw vehicle coordinates (`id`, `latitude`, `longitude`, optional `line` or `tripId`, `bearing`, `speedKmh`, `recordedAt`) authenticated with `X-Vehicle-Key`, the feed's own vehicle key that an `admin` or the feed's editor creates on the **Live data** tab. The key is shown once; a new one replaces the old at once. The city's API key is not accepted, so API customers can read routes but never write positions. Transitloom matches each vehicle to an active scheduled trip in the published GTFS, estimates stop-time delays and serves standard GTFS-RT v2.0 `VehiclePosition` and `TripUpdate` entities for 5 minutes after recording. Send `recordedAt` as an RFC 3339 string (for example `2026-11-25T06:12:00Z`). If omitted, the server uses `timestamp` in the same format or, if neither is supplied, the receipt time. Reports more than 5 minutes old, more than 2 minutes ahead of the server, or older than the vehicle’s current position are ignored.
 - **External GTFS-RT address:** a feed can also point to an upstream GTFS-RT URL, read by the routing engine at publish time (publish from the panel to apply a URL change to the engine at once). Trip IDs in the upstream feed must match the published GTFS. When an upstream URL is unreachable, the engine falls back to scheduled times until it answers again; treat engine logs as secret if the URL carries an access key.
 
-### Agency API credentials
+### Managing an agency vehicle API
 
-The server can store one optional agency API configuration per feed. Only `transitloom serve` polls enabled sources. Run a single serving process per installation. Panel controls and management endpoints are still in development. Existing GPS pushes and public GTFS-RT feeds remain separate.
+Each feed can have one private vehicle API. Only the city's administrators and editors assigned to the feed can manage it. Use a signed-in panel session and the following endpoints under `/admin/v1/feeds/{feedID}`.
+
+| Method and path | Behavior |
+|---|---|
+| `GET /vehicle-source` | Returns `{"configured":false}` or the settings, `hasSecret`, `revision` and an `ETag`. An enabled source includes `sourceStatus`. |
+| `POST /vehicle-source/test` | Fetches and matches a draft once. Returns `hasSchedule` and `stats` with total, valid, stale, future and matched counts. Leaves the configuration, polling schedule and fleet unchanged. |
+| `PUT /vehicle-source` | Saves the settings and updates polling immediately. Set `enabled` to false to switch the panel back to GPS while keeping the configuration. |
+| `DELETE /vehicle-source` | Send the saved `ETag` as `If-Match` to stop polling and remove the settings and credential. |
+
+For example, test this JSON with the agency's address before sending it to the save endpoint.
+
+```json
+{"enabled":true,"url":"https://agency.example/vehicles","authKind":"none","intervalSeconds":30}
+```
+
+Include `revision` from the last read when updating or testing an existing configuration. For authenticated sources, provide `secret` on creation or replacement. Omit it to reuse a saved credential for the same URL and authentication method. Responses exclude credentials. History records the action and feed without the URL or credential. A revision conflict returns HTTP 409. Provider failures during a test return HTTP 422 with an `errorCode`, even if the provider rejected the credentials. HTTP 401 indicates a missing or expired panel session.
+
+`GET /vehicles` and `GET /service-alerts` both report `source` as `gps` or `agencyApi`. For `agencyApi`, `sourceStatus` includes the revision, state (`waiting`, `live` or `error`), attempt and success times, next attempt, error code and matching report. The list starts empty and stays on the agency API during an outage. Private positions never enter public GTFS-RT feeds or affect their live indicator.
+
+### Agency API polling and credentials
+
+Only `transitloom serve` polls enabled sources. Run a single serving process per installation.
 
 The server reloads enabled sources at startup and checks for changes every 30 seconds. It spreads initial requests over 15 seconds and allows one outstanding request per feed and four in total, including connection tests. Each HTTPS GET has a 10-second deadline. A successful response must be HTTP 200 with `application/json`, at most 5 MiB after decompression and up to 2,000 vehicles. Redirects are rejected.
 

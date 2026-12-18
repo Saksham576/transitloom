@@ -54,6 +54,27 @@ function pollingTest() {
   return { tab, vehicles, update, signOut, start }
 }
 
+it('uses the panel routes for source management and keeps provider errors separate from sign-in', async () => {
+  const api = new AdminApi()
+  const draft = { enabled: true, url: 'https://agency.example.org/fleet', authKind: 'bearer', intervalSeconds: 30, secret: 'sample' } as const
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ configured: false }))
+    .mockResolvedValueOnce(Response.json({ error: 'Test failed', errorCode: 'unauthorized' }, { status: 422 }))
+    .mockResolvedValueOnce(Response.json({ configured: true, revision: 'rev' }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  vi.stubGlobal('fetch', fetch)
+  const path = '/admin/v1/feeds/A/vehicle-source'
+  expect(await api.vehicleSource('A')).toEqual({ configured: false })
+  await expect(api.testVehicleSource('A', draft)).rejects.toMatchObject({ status: 422, errorCode: 'unauthorized' })
+  const saved = await api.saveVehicleSource('A', draft)
+  await api.deleteVehicleSource('A', saved.revision)
+  expect(fetch.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+    [path, 'GET'], [path + '/test', 'POST'], [path, 'PUT'], [path, 'DELETE'],
+  ])
+  expect(fetch.mock.calls[2][1].body).toBe(JSON.stringify(draft))
+  expect(fetch.mock.calls[3][1].headers['If-Match']).toBe('"rev"')
+})
+
 it('limits polling to one request, pauses when hidden and discards late results', async () => {
   const { tab, vehicles, update, start } = pollingTest()
   let resolveLate!: (value: AdminFleetSnapshot) => void

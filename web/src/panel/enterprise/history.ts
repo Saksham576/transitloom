@@ -25,6 +25,9 @@ const ACTIONS: Record<string, string> = {
   service_alert_added: msg('Service alert published'),
   service_alert_removed: msg('Service alert removed'),
   vehicle_key_created: msg('Vehicle key created'),
+  vehicle_source_saved: msg('Agency vehicle API saved'),
+  vehicle_source_disabled: msg('Agency vehicle API disabled'),
+  vehicle_source_deleted: msg('Agency vehicle API removed'),
   checked: msg('Corrections checked'),
   corrections_dropped: msg('Corrections deleted'),
   published: msg('Published'),
@@ -55,7 +58,8 @@ const ACTIONS: Record<string, string> = {
   certificate_removed: msg('Agency certificate removed'),
 }
 
-const LIVE = ['service_alert_added', 'service_alert_removed', 'vehicle_key_created', 'realtime_set', 'realtime_cleared']
+const LIVE = ['service_alert_added', 'service_alert_removed', 'vehicle_key_created', 'realtime_set', 'realtime_cleared',
+  'vehicle_source_saved', 'vehicle_source_disabled', 'vehicle_source_deleted']
 const PUBLICATION = ['published', 'rolled_back', 'publish_requested', 'publish_approved', 'publish_rejected']
 const PERIODS = ['add_calendar', 'edit_calendar']
 const LINES = ['add_routes', 'edit_routes', 'line_schedule_changed', 'line_stops_changed', 'line_cars_changed', 'line_approximate_changed', 'line_removed']

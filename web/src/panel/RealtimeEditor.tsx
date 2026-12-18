@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { BusFront, ChevronDown, ChevronUp, CircleCheck, CircleHelp, Radio, RefreshCw } from 'lucide-react'
 import { locale, t } from '../i18n'
-import { AdminError, UnauthorizedError, type AdminFleetSnapshot, type AdminRealtimeState, type AdminRoute } from './adminApi'
+import { AdminError, UnauthorizedError, type AdminFleetSnapshot, type AdminRealtimeState, type AdminRoute, type VehicleSourceStatus } from './adminApi'
 import type { EditorProps } from './FeedEditors'
 import { PassengerAlerts } from './PassengerAlerts'
 import { LiveConnections } from './LiveConnections'
@@ -9,22 +9,25 @@ import { FleetTracker } from './FleetTracker'
 import { isActive, positionAgeMs } from './fleet'
 import { accessLost, useFleet } from './useFleet'
 
-export function FleetSummary({ active, matched }: { active: number; matched: number }) {
+type SummaryProps = { active: number; matched: number; source?: AdminFleetSnapshot['source']; state?: VehicleSourceStatus['state'] }
+
+export function FleetSummary({ active, matched, source, state }: SummaryProps) {
   const unmatched = active - matched
   const percent = active ? matched / active : null
   return (
     <section className="record-card fleet-summary">
       <div className="live-heading">
         <h3><Radio size={19} aria-hidden="true" />{t('Fleet overview')}</h3>
-        <span className="muted">{t('Vehicle GPS bridge')} · {t('Last 5 minutes')}</span>
+        <span className="muted">{source === 'agencyApi' ? t('Agency vehicle API') : t('Vehicle GPS bridge')} · {t('Last 5 minutes')}</span>
       </div>
+      {state === 'error' && <p className="notice" role="status">{t('The agency vehicle API could not be refreshed.')} {active > 0 && t('Showing the last successful update.')}</p>}
       <dl className="overview-metrics">
         <div><dt><BusFront size={16} aria-hidden="true" />{t('Active vehicles')}</dt><dd>{active.toLocaleString(locale())}</dd></div>
         <div><dt><CircleCheck size={16} aria-hidden="true" />{t('Matched to trips')}</dt><dd>{matched.toLocaleString(locale())}</dd></div>
         <div><dt><CircleHelp size={16} aria-hidden="true" />{t('Unmatched')}</dt><dd className={unmatched ? 'check-warning' : undefined}>{unmatched.toLocaleString(locale())}</dd></div>
       </dl>
       <div className="fleet-caption">
-        {percent === null ? <p>{t('No vehicle positions received in the last 5 minutes.')}</p> : <>
+        {percent === null ? <p>{state === 'waiting' ? t('Waiting for the first vehicle update.') : t('No vehicle positions received in the last 5 minutes.')}</p> : <>
           <span>{t('Trip match rate')}</span>
           <div className="fleet-meter" aria-hidden="true"><div style={{ width: `${percent * 100}%` }} /></div>
           <strong>{percent.toLocaleString(locale(), { style: 'percent', maximumFractionDigits: 1 })}</strong>
@@ -48,7 +51,7 @@ function LiveFleet({ snapshot, receivedAt }: { snapshot: AdminFleetSnapshot; rec
   const elapsedMs = Math.max(0, now - receivedAt)
   const vehicles = snapshot.vehicles.filter(v => isActive(positionAgeMs(v.recordedAt, snapshot.asOf, elapsedMs)))
   return <>
-    <FleetSummary active={vehicles.length} matched={vehicles.filter(v => v.tripId).length} />
+    <FleetSummary active={vehicles.length} matched={vehicles.filter(v => v.tripId).length} source={snapshot.source} state={snapshot.sourceStatus?.state} />
     <FleetTracker vehicles={vehicles} asOf={snapshot.asOf} elapsedMs={elapsedMs} />
   </>
 }
@@ -153,8 +156,8 @@ export function RealtimeEditor({ initialUrl, ...props }: EditorProps & { initial
       {error && !inaccessible && <p className="notice" role="alert">{error} {updated && t('Showing the last successful update.')}</p>}
       {routeError && <p className="notice" role="alert">{t('Lines could not be loaded. Refresh to choose a line for the alert.')}</p>}
       {!inaccessible && (tracking ? !fleet.snapshot && !fleet.error : !state && !error) && <p className="muted" role="status">{t('Loading…')}</p>}
-      {!tracking && !denied && state && <FleetSummary active={state.activeVehicles} matched={state.matchedVehicles} />}
-      {tracking && fleet.snapshot && <LiveFleet key={feedId} snapshot={fleet.snapshot} receivedAt={fleet.receivedAt} />}
+      {!tracking && !denied && state && <FleetSummary active={state.activeVehicles} matched={state.matchedVehicles} source={state.source} state={state.sourceStatus?.state} />}
+      {tracking && !inaccessible && fleet.snapshot && <LiveFleet key={feedId + ':' + (fleet.snapshot.sourceStatus?.revision ?? 'gps')} snapshot={fleet.snapshot} receivedAt={fleet.receivedAt} />}
       {!inaccessible && (state || error) && (
         <div className="live-workspace">
           {state && <PassengerAlerts {...props} alerts={state.alerts} routes={routes} onChanged={refresh} />}
