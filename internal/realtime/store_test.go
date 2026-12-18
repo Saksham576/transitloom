@@ -2,11 +2,13 @@ package realtime
 
 import (
 	"archive/zip"
+	"context"
 	"fmt"
 	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,6 +63,57 @@ func newTestStore(t *testing.T) (*Store, *time.Time, string) {
 
 func report(id string, lat, lon float64) VehicleReport {
 	return VehicleReport{ID: id, Latitude: lat, Longitude: lon, Line: "M1"}
+}
+
+func TestPrepareDoesNotPublish(t *testing.T) {
+	s, now, path := newTestStore(t)
+	s.Upsert("feed", path, []VehicleReport{report("bus", 38.4350, 27.1686)})
+	before := s.Active("feed")
+	cached := s.schedules[path]
+	reports := []VehicleReport{report("bus", 38.4189, 27.1287), report("private", 0, 0)}
+	got, err := s.Prepare(t.Context(), path, reports, *now)
+	if err != nil || len(got) != 2 || got[0].TripID != "T1" || got[0].DelaySeconds == nil || *got[0].DelaySeconds != 120 || got[1].TripID != "" {
+		t.Fatalf("prepared %+v, err %v", got, err)
+	}
+	if !reflect.DeepEqual(s.Active("feed"), before) || len(s.feeds) != 1 || s.schedules[path] != cached {
+		t.Fatal("preparation changed a public feed or replaced its schedule")
+	}
+	if active, matched := s.Counts("feed"); active != 1 || matched != 1 {
+		t.Fatalf("public counts %d, %d", active, matched)
+	}
+}
+
+func TestPrepareCancellation(t *testing.T) {
+	s, now, path := newTestStore(t)
+	reports := []VehicleReport{report("bus", 38.4189, 27.1287)}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.schedules[path] = &cachedSchedule{used: *now, load: func() (*schedule, error) {
+		cancel()
+		return nil, nil
+	}}
+	if got, err := s.Prepare(ctx, path, reports, *now); err != context.Canceled || got != nil || len(s.matching) != 0 {
+		t.Fatalf("canceled during load: %+v, %v, slots %d", got, err, len(s.matching))
+	}
+	for range cap(s.matching) {
+		s.matching <- struct{}{}
+	}
+	waiting, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Prepare(waiting, "", reports, *now)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != context.DeadlineExceeded {
+			t.Fatalf("did not wait for a matching slot: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		<-s.matching
+		t.Fatal("preparation blocked after cancellation")
+	}
 }
 
 func TestVehicleMatchesTripOnSchedule(t *testing.T) {
@@ -267,6 +320,10 @@ func TestExplicitTripAcrossMidnight(t *testing.T) {
 					t.Fatalf("explicit %q: report rejected", id)
 				}
 				v := s.Active("feed")[0]
+				prepared, err := s.Prepare(t.Context(), path, []VehicleReport{r}, tc.now)
+				if err != nil || !reflect.DeepEqual(prepared, []Vehicle{v}) {
+					t.Fatalf("explicit %q: prepared %+v, err %v, pushed %+v", id, prepared, err, v)
+				}
 				if !tc.wantDelay {
 					if (id != "" && v.TripID != id) || v.DelaySeconds != nil || len(v.StopUpdates) != 0 {
 						t.Errorf("explicit %q: unexpected match or estimate: %+v", id, v)
@@ -385,7 +442,7 @@ func TestConcurrentFleetCapacity(t *testing.T) {
 			if accepted != matched {
 				t.Errorf("accepted %d matched %d", accepted, matched)
 			}
-			if active, matched := s.Counts("feed"); active != matched || active > maxVehiclesPerFeed {
+			if active, matched := s.Counts("feed"); active != matched || active > MaxVehiclesPerFeed {
 				t.Errorf("active %d matched %d", active, matched)
 			}
 			positions := s.Active("feed")
@@ -398,8 +455,8 @@ func TestConcurrentFleetCapacity(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if total.Load() != maxVehiclesPerFeed || len(s.Active("feed")) != maxVehiclesPerFeed {
-		t.Fatalf("accepted %d vehicles, want %d", total.Load(), maxVehiclesPerFeed)
+	if total.Load() != MaxVehiclesPerFeed || len(s.Active("feed")) != MaxVehiclesPerFeed {
+		t.Fatalf("accepted %d vehicles, want %d", total.Load(), MaxVehiclesPerFeed)
 	}
 	v := s.Active("feed")[0]
 	if accepted, _ := s.Upsert("feed", path, []VehicleReport{report(v.ID, 38.4350, 27.1686)}); accepted != 1 {

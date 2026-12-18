@@ -3,6 +3,7 @@ package realtime
 import (
 	"archive/zip"
 	"cmp"
+	"context"
 	"log/slog"
 	"math"
 	"os"
@@ -21,16 +22,20 @@ import (
 const (
 	// StaleAfter is how long a position counts after its time.
 	StaleAfter = 5 * time.Minute
+	// MaxFutureSkew allows for small differences between device and server clocks.
+	MaxFutureSkew = 2 * time.Minute
 	// MaxBatch is the most reports one push may carry; the push handler checks it.
 	MaxBatch = 500
 
-	maxVehiclesPerFeed = 2000
+	MaxVehiclesPerFeed = 2000
+	MaxSpeedKmh        = 200
+	MaxBearing         = 360
 	maxSnapMeters      = 1500.0
 	maxUpcomingStops   = 15
 	earlyWindow        = 15 * 60
 	lateWindow         = 30 * 60
 	bucketSeconds      = 15 * 60
-	// scheduleIdle is how long a read schedule is kept without a push using it.
+	// scheduleIdle is how long an unused schedule is kept.
 	scheduleIdle  = 30 * time.Minute
 	defaultZone   = "UTC" // agency.txt must name a zone; a feed without one is read as UTC
 	timeEmpty     = -1
@@ -63,40 +68,65 @@ func NewStore(now func() time.Time) *Store {
 	}
 }
 
-// Upsert stores the valid reports of a feed, matched against the GTFS zip at zipPath (empty when none is published).
-// It returns how many reports were stored and how many of those matched a trip.
-func (s *Store) Upsert(feedID, zipPath string, reports []VehicleReport) (accepted, matched int) {
-	received := s.now()
-	// Bound CPU and temporary memory across simultaneous pushes without blocking readers.
-	s.matching <- struct{}{}
+// ValidPosition checks a normalized vehicle identity and WGS84 coordinates.
+func ValidPosition(id string, lat, lon float64) bool {
+	return id != "" && utf8.RuneCountInString(id) <= 100 && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
+}
+
+// Prepare validates and matches reports without publishing them. An empty zipPath leaves them unmatched.
+func (s *Store) Prepare(ctx context.Context, zipPath string, reports []VehicleReport, received time.Time) ([]Vehicle, error) {
+	// Pushes and snapshots share the same limit without blocking readers.
+	select {
+	case s.matching <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	defer func() { <-s.matching }()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	matcher := batchMatcher{schedule: s.schedule(zipPath, received)}
 	positions := make([]Vehicle, 0, len(reports))
 
 	for _, r := range reports {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		id := strings.TrimSpace(r.ID)
-		if id == "" || utf8.RuneCountInString(id) > 100 || !(r.Latitude >= -90 && r.Latitude <= 90) || !(r.Longitude >= -180 && r.Longitude <= 180) {
+		if !ValidPosition(id, r.Latitude, r.Longitude) {
 			continue
 		}
 
 		recorded := received
 		if r.RecordedAt != nil {
 			recorded = *r.RecordedAt
-			if received.Sub(recorded) > StaleAfter || recorded.Sub(received) > 2*time.Minute {
+			if received.Sub(recorded) > StaleAfter || recorded.Sub(received) > MaxFutureSkew {
 				continue
 			}
 		}
 
 		v := Vehicle{ID: id, Latitude: r.Latitude, Longitude: r.Longitude, Timestamp: recorded}
-		if r.Bearing != nil && *r.Bearing >= 0 && *r.Bearing <= 360 {
+		if r.Bearing != nil && *r.Bearing >= 0 && *r.Bearing <= MaxBearing {
 			v.Bearing = r.Bearing
 		}
-		if r.SpeedKmh != nil && *r.SpeedKmh >= 0 && *r.SpeedKmh <= 200 {
+		if r.SpeedKmh != nil && *r.SpeedKmh >= 0 && *r.SpeedKmh <= MaxSpeedKmh {
 			speed := float32(float64(*r.SpeedKmh) / 3.6)
 			v.SpeedMetersPerSecond = &speed
 		}
 		matcher.match(&v, r.Line, r.TripID)
 		positions = append(positions, v)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return positions, nil
+}
+
+// Upsert stores the valid reports of a feed, returning how many were stored and how many matched a trip.
+func (s *Store) Upsert(feedID, zipPath string, reports []VehicleReport) (accepted, matched int) {
+	positions, err := s.Prepare(context.Background(), zipPath, reports, s.now())
+	if err != nil {
+		return 0, 0
 	}
 
 	// A newer report may have arrived while this batch was being matched.
@@ -110,14 +140,14 @@ func (s *Store) Upsert(feedID, zipPath string, reports []VehicleReport) (accepte
 	}
 	prune(m, now)
 	for _, v := range positions {
-		if now.Sub(v.Timestamp) > StaleAfter || v.Timestamp.Sub(now) > 2*time.Minute {
+		if now.Sub(v.Timestamp) > StaleAfter || v.Timestamp.Sub(now) > MaxFutureSkew {
 			continue
 		}
 		if previous, exists := m[v.ID]; exists {
 			if v.Timestamp.Before(previous.Timestamp) {
 				continue
 			}
-		} else if len(m) >= maxVehiclesPerFeed {
+		} else if len(m) >= MaxVehiclesPerFeed {
 			continue
 		}
 		m[v.ID] = v
@@ -174,7 +204,7 @@ func prune(m map[string]Vehicle, now time.Time) {
 }
 
 // schedule returns the parsed zip at path, nil when there is none or it cannot be read. A zip is read once and
-// kept while pushes keep using it, so a push never rereads the whole file.
+// kept while batches keep using it.
 func (s *Store) schedule(path string, now time.Time) *schedule {
 	if path == "" {
 		return nil
@@ -403,7 +433,7 @@ func readStopTimes(z *zip.Reader, stops map[string]coord) (map[string][]stopTime
 	return byTrip, err
 }
 
-// Calendar lookups belong to one push, so concurrent pushes never mutate the shared schedule.
+// Calendar lookups belong to one batch, so concurrent matches never mutate the shared schedule.
 type batchMatcher struct {
 	*schedule
 	services   map[int]map[string]bool

@@ -20,6 +20,7 @@ import (
 	"github.com/austeralabs/transitloom/internal/feeds"
 	"github.com/austeralabs/transitloom/internal/platform/ids"
 	"github.com/austeralabs/transitloom/internal/realtime"
+	"github.com/austeralabs/transitloom/internal/vehiclepull"
 )
 
 // sampleGTFS is the schedule the tests publish: trip T1 of route R1 at 09:10 to 09:20 local, every day.
@@ -418,6 +419,29 @@ func TestVehiclePushIsAuthenticatedMatchedAndServedInGtfsRt(t *testing.T) {
 	stale := f.do(http.MethodGet, "/feeds/"+f.bus.ID+"/gtfs-rt", "harita.test", nil, "")
 	if stale.Code != http.StatusOK || strings.Contains(stale.Body.String(), "tl-vp-35-104") {
 		t.Errorf("stale position still served: status %d", stale.Code)
+	}
+}
+
+func TestPreparedSnapshotStaysOutOfPublicFeeds(t *testing.T) {
+	f := newFixture(t)
+	body := []byte(`{"vehicles":[
+		{"id":"matched","latitude":38.4189,"longitude":27.1287,"recordedAt":"2026-11-25T09:12:00+03:00"},
+		{"id":"unmatched","latitude":0,"longitude":0,"recordedAt":"2026-11-25T06:12:00Z","speedKmh":0},
+		{"id":"expired","latitude":0,"longitude":0,"recordedAt":"2026-11-25T06:00:00Z"}
+	]}`)
+	got, stats, err := vehiclepull.PrepareSnapshot(t.Context(), f.vehicles, f.busZip, body, f.clock)
+	if err != nil || stats != (vehiclepull.Stats{Total: 3, Valid: 2, Stale: 1, Matched: 1}) || len(got) != 2 {
+		t.Fatalf("prepared %+v, stats %+v, err %v", got, stats, err)
+	}
+	if got[0].TripID != "T1" || got[0].DelaySeconds == nil || *got[0].DelaySeconds != 120 ||
+		got[1].TripID != "" || got[1].SpeedMetersPerSecond == nil || *got[1].SpeedMetersPerSecond != 0 {
+		t.Fatalf("unexpected matches %+v", got)
+	}
+	for _, suffix := range []string{"", "/vehicle-positions", "/trip-updates"} {
+		rec := f.do(http.MethodGet, "/feeds/"+f.bus.ID+"/gtfs-rt"+suffix, "harita.test", nil, "")
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "matched") || strings.Contains(rec.Body.String(), "T1") {
+			t.Errorf("unexpected public feed %q: %d %q", suffix, rec.Code, rec.Body.String())
+		}
 	}
 }
 
