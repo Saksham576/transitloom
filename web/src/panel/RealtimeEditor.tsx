@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
-import { BusFront, CircleCheck, CircleHelp, Radio, RefreshCw } from 'lucide-react'
+import { BusFront, ChevronDown, ChevronUp, CircleCheck, CircleHelp, Radio, RefreshCw } from 'lucide-react'
 import { locale, t } from '../i18n'
-import { AdminError, UnauthorizedError, type AdminRealtimeState, type AdminRoute } from './adminApi'
+import { AdminError, UnauthorizedError, type AdminFleetSnapshot, type AdminRealtimeState, type AdminRoute } from './adminApi'
 import type { EditorProps } from './FeedEditors'
 import { PassengerAlerts } from './PassengerAlerts'
 import { LiveConnections } from './LiveConnections'
+import { FleetTracker } from './FleetTracker'
+import { isActive, positionAgeMs } from './fleet'
+import { accessLost, useFleet } from './useFleet'
 
-/** Only GPS bridge totals are available here. The refresh time is not the timestamp of a vehicle. */
 export function FleetSummary({ active, matched }: { active: number; matched: number }) {
   const unmatched = active - matched
   const percent = active ? matched / active : null
@@ -14,7 +16,7 @@ export function FleetSummary({ active, matched }: { active: number; matched: num
     <section className="record-card fleet-summary">
       <div className="live-heading">
         <h3><Radio size={19} aria-hidden="true" />{t('Fleet overview')}</h3>
-        <span className="muted">GPS · {t('Last 5 minutes')}</span>
+        <span className="muted">{t('Vehicle GPS bridge')} · {t('Last 5 minutes')}</span>
       </div>
       <dl className="overview-metrics">
         <div><dt><BusFront size={16} aria-hidden="true" />{t('Active vehicles')}</dt><dd>{active.toLocaleString(locale())}</dd></div>
@@ -32,6 +34,25 @@ export function FleetSummary({ active, matched }: { active: number; matched: num
   )
 }
 
+function LiveFleet({ snapshot, receivedAt }: { snapshot: AdminFleetSnapshot; receivedAt: number }) {
+  const [now, setNow] = useState(receivedAt)
+  useEffect(() => {
+    const tick = () => { if (!document.hidden) setNow(performance.now()) }
+    const timer = window.setInterval(tick, 1000)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [])
+  const elapsedMs = Math.max(0, now - receivedAt)
+  const vehicles = snapshot.vehicles.filter(v => isActive(positionAgeMs(v.recordedAt, snapshot.asOf, elapsedMs)))
+  return <>
+    <FleetSummary active={vehicles.length} matched={vehicles.filter(v => v.tripId).length} />
+    <FleetTracker vehicles={vehicles} asOf={snapshot.asOf} elapsedMs={elapsedMs} />
+  </>
+}
+
 export function RealtimeEditor({ initialUrl, ...props }: EditorProps & { initialUrl: string | null }) {
   const { api, feedId, onUnauthorized } = props
   const [state, setState] = useState<AdminRealtimeState | null>(null)
@@ -41,9 +62,20 @@ export function RealtimeEditor({ initialUrl, ...props }: EditorProps & { initial
   const [routeError, setRouteError] = useState(false)
   const [revision, setRevision] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
+  const [tracking, setTracking] = useState(false)
+  const [denied, setDenied] = useState(false)
+  const fleet = useFleet(api, feedId, tracking && !denied, onUnauthorized)
   const refresh = () => {
     setRefreshing(true)
     setRevision(n => n + 1)
+  }
+  function toggleFleet() {
+    if (tracking && fleet.error === 'denied') {
+      // Keep cached counts hidden until the summary endpoint confirms access again.
+      setDenied(true)
+      refresh()
+    }
+    setTracking(!tracking)
   }
 
   useEffect(() => {
@@ -56,6 +88,7 @@ export function RealtimeEditor({ initialUrl, ...props }: EditorProps & { initial
     }, failure => {
       if (!current) return
       if (failure instanceof UnauthorizedError) onUnauthorized()
+      else if (accessLost(failure)) setDenied(true)
       else setRouteError(true)
     })
     return () => { current = false }
@@ -72,10 +105,12 @@ export function RealtimeEditor({ initialUrl, ...props }: EditorProps & { initial
         if (!current) return
         setState(next)
         setUpdated(new Date())
+        setDenied(false)
         setError(null)
       } catch (failure) {
         if (!current) return
         if (failure instanceof UnauthorizedError) onUnauthorized()
+        else if (accessLost(failure)) setDenied(true)
         else setError(failure instanceof AdminError ? failure.message : t('Live data could not be refreshed.'))
       } finally {
         pending = false
@@ -92,22 +127,35 @@ export function RealtimeEditor({ initialUrl, ...props }: EditorProps & { initial
     }
   }, [api, feedId, revision, onUnauthorized])
 
+  const inaccessible = denied || fleet.error === 'denied'
+  const lastUpdate = tracking ? fleet.snapshot && new Date(fleet.snapshot.asOf) : updated
+  const busy = tracking && !denied ? fleet.refreshing : refreshing
   return (
     <section className="transit-screen live-screen" aria-label={t('Live data')}>
       <div className="transit-header">
         <h2>{t('Live data')}</h2>
         <div className="live-refresh">
-          {updated && <span>{t('Last updated: {date}', { date: updated.toLocaleTimeString(locale()) })}</span>}
-          <button className="secondary" type="button" disabled={refreshing} onClick={refresh}>
-            <RefreshCw size={15} aria-hidden="true" />{refreshing ? t('Loading…') : t('Refresh')}
+          {!inaccessible && lastUpdate && <span>{t('Last updated: {date}', { date: lastUpdate.toLocaleTimeString(locale()) })}</span>}
+          <button className="secondary" type="button" disabled={busy} onClick={() => {
+            if (!refreshing) refresh()
+            if (tracking) fleet.refresh()
+          }}>
+            <RefreshCw size={15} aria-hidden="true" />{busy ? t('Loading…') : t('Refresh')}
+          </button>
+          <button type="button" className={tracking ? 'secondary' : 'primary'} aria-expanded={tracking} onClick={toggleFleet}>
+            {tracking ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+            {tracking ? t('Hide fleet') : t('Show fleet')}
           </button>
         </div>
       </div>
-      {error && <p className="notice" role="alert">{error} {updated && t('Showing the last successful update.')}</p>}
+      {inaccessible && <p className="notice" role="alert">{t('Live data is no longer accessible for this agency.')}</p>}
+      {fleet.error === 'offline' && <p className="notice" role="alert">{t('Vehicle positions could not be refreshed.')} {fleet.snapshot && t('Showing the last successful update.')}</p>}
+      {error && !inaccessible && <p className="notice" role="alert">{error} {updated && t('Showing the last successful update.')}</p>}
       {routeError && <p className="notice" role="alert">{t('Lines could not be loaded. Refresh to choose a line for the alert.')}</p>}
-      {!state && !error && <p className="muted" role="status">{t('Loading…')}</p>}
-      {state && <FleetSummary active={state.activeVehicles} matched={state.matchedVehicles} />}
-      {(state || error) && (
+      {!inaccessible && (tracking ? !fleet.snapshot && !fleet.error : !state && !error) && <p className="muted" role="status">{t('Loading…')}</p>}
+      {!tracking && !denied && state && <FleetSummary active={state.activeVehicles} matched={state.matchedVehicles} />}
+      {tracking && fleet.snapshot && <LiveFleet key={feedId} snapshot={fleet.snapshot} receivedAt={fleet.receivedAt} />}
+      {!inaccessible && (state || error) && (
         <div className="live-workspace">
           {state && <PassengerAlerts {...props} alerts={state.alerts} routes={routes} onChanged={refresh} />}
           <LiveConnections {...props} initialUrl={initialUrl} hasKey={state?.hasVehicleKey}

@@ -67,6 +67,21 @@ export type AdminServiceAlert = {
   endsAt: string | null
 }
 export type AdminRealtimeState = { activeVehicles: number; matchedVehicles: number; hasVehicleKey: boolean; alerts: AdminServiceAlert[] }
+export type AdminVehicle = {
+  id: string
+  latitude: number
+  longitude: number
+  recordedAt: string
+  bearing: number | null
+  speedKmh: number | null
+  routeId: string | null
+  routeLabel: string | null
+  tripId: string | null
+  stopId: string | null
+  stopName: string | null
+  delaySeconds: number | null
+}
+export type AdminFleetSnapshot = { asOf: string; source: 'gps'; vehicles: AdminVehicle[] }
 export type NewServiceAlert = { title: string; description: string; effect: string; routeId: string | null; stopId: string | null; endsAt: string | null }
 export type RoutingImpact = { sampledCorridors: number; lostCorridors: number; slowerCorridors: number; maxAddedMinutes: number }
 export type PublishResult = { status: string; error: string | null; feeds: string[]; excluded: string[]; rejected?: string[]; outsidePackage?: string[]; impact?: RoutingImpact | null }
@@ -105,10 +120,12 @@ export class UnauthorizedError extends Error {}
 export class AdminError extends Error {
   /** Stop sequences the server found wrong, when it can tell. */
   readonly sequences: string[]
+  readonly status?: number
 
-  constructor(message: string, sequences: string[] = []) {
+  constructor(message: string, sequences: string[] = [], status?: number) {
     super(message)
     this.sequences = sequences
+    this.status = status
   }
 }
 
@@ -158,11 +175,12 @@ export type AdminHealth = {
 }
 
 export class AdminApi {
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     let response: Response
     try {
       response = await fetch(`/admin/v1${path}`, {
         method,
+        signal,
         headers: body === undefined || body instanceof File ? {} : { 'Content-Type': 'application/json' },
         body: body === undefined || body instanceof File ? body : JSON.stringify(body),
       })
@@ -175,12 +193,12 @@ export class AdminApi {
       throw new UnauthorizedError(problem?.error && serverText(problem.error))
     }
     if (response.status === 204) return undefined as T
-    if (response.status === 502 || response.status === 503) throw new AdminError(t('Could not reach the server. Try again shortly.'))
+    if (response.status === 502 || response.status === 503) throw new AdminError(t('Could not reach the server. Try again shortly.'), [], response.status)
     if (response.ok) return (await response.json()) as T
 
     const problem = await response.json().catch(() => null)
-    if (response.status === 403 && problem?.error === 'license_required') throw new LicenseRequiredError(t('This feature needs a license.'))
-    throw new AdminError(problem?.error ? serverText(problem.error) : t('The action could not be completed. Try again.'), problem?.sequences ?? [])
+    if (response.status === 403 && problem?.error === 'license_required') throw new LicenseRequiredError(t('This feature needs a license.'), [], response.status)
+    throw new AdminError(problem?.error ? serverText(problem.error) : t('The action could not be completed. Try again.'), problem?.sequences ?? [], response.status)
   }
 
   login = (email: string, password: string) => this.request<void>('POST', '/login', { email, password })
@@ -253,6 +271,7 @@ export class AdminApi {
   saveRepairs = (id: string, change: { removeBrokenTrips?: boolean; fixStopTimes?: boolean }) => this.request<void>('PUT', `/feeds/${id}/repairs`, change)
   saveRealtime = (id: string, url: string | null) => this.request<{ reachable: boolean; realtime: boolean }>('PUT', `/feeds/${id}/realtime`, { url })
   serviceAlerts = (id: string) => this.request<AdminRealtimeState>('GET', `/feeds/${id}/service-alerts`)
+  vehicles = (id: string, signal: AbortSignal) => this.request<AdminFleetSnapshot>('GET', `/feeds/${id}/vehicles`, undefined, signal)
   addServiceAlert = (id: string, alert: NewServiceAlert) => this.request<{ id: string }>('POST', `/feeds/${id}/service-alerts`, alert)
   removeServiceAlert = (id: string, alertId: string) => this.request<void>('DELETE', `/feeds/${id}/service-alerts/${alertId}`)
   createVehicleKey = (id: string) => this.request<{ key: string }>('POST', `/feeds/${id}/vehicle-key`)
