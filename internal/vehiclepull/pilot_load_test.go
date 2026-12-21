@@ -48,7 +48,7 @@ func timetable(t *testing.T, at time.Time) schedulePath {
 	var routes, stops, trips, times strings.Builder
 	routes.WriteString("route_id,route_short_name,route_type\n")
 	stops.WriteString("stop_id,stop_name,stop_lat,stop_lon\n")
-	trips.WriteString("route_id,service_id,trip_id\n")
+	trips.WriteString("route_id,service_id,trip_id,direction_id\n")
 	times.WriteString("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n")
 	for line := range 100 {
 		fmt.Fprintf(&routes, "R%d,R%d,3\n", line, line)
@@ -57,7 +57,7 @@ func timetable(t *testing.T, at time.Time) schedulePath {
 		}
 		for slot := range 20 {
 			id := line*20 + slot
-			fmt.Fprintf(&trips, "R%d,W,T%d\n", line, id)
+			fmt.Fprintf(&trips, "R%d,W,T%d,0\n", line, id)
 			for k := range 21 {
 				sec := base + 180*(k-slot)
 				clock := fmt.Sprintf("%02d:%02d:%02d", sec/3600, sec/60%60, sec%60)
@@ -325,7 +325,17 @@ func TestPilotTripAccuracy(t *testing.T) {
 			}
 			return positions[0]
 		}
-		for _, mode := range []string{"baseline", "delayed", "wrongID", "sustainedDelay"} {
+		// Freeze the original matcher as a comparison, including its known mistakes.
+		for _, tc := range []struct {
+			mode               string
+			withCode, lineOnly int
+		}{
+			{"baseline", 90, 90},
+			{"delayed", 90, 87},
+			{"wrongID", 87, 90},
+			{"sustainedDelay", 90, 0},
+		} {
+			mode := tc.mode
 			correct, wrong, unmatched, stable := 0, 0, 0, 0
 			for trip := range 30 {
 				line, slot := trip/15, 1+trip%15
@@ -358,8 +368,12 @@ func TestPilotTripAccuracy(t *testing.T) {
 				}
 			}
 			t.Logf("accuracy method=%s mode=%s correct=%d wrong=%d unmatched=%d stable=%d/30", method, mode, correct, wrong, unmatched, stable)
-			if mode == "baseline" && correct != 90 {
-				t.Fatal("baseline assignments were missed")
+			want := tc.withCode
+			if a == 1 {
+				want = tc.lineOnly
+			}
+			if correct != want || unmatched != 0 {
+				t.Errorf("%s/%s: want %d correct, %d wrong and no missing assignments", method, mode, want, 90-want)
 			}
 		}
 		if a == 0 {
@@ -378,6 +392,9 @@ func TestPilotTripAccuracy(t *testing.T) {
 				}
 			}
 			t.Logf("offDuty where=%s assigned=%d/5", where, assigned)
+			if (where == "depot" && assigned != 0) || (where == "nearStop" && assigned != 5) {
+				t.Errorf("off-duty reference changed at %s: %d/5 assigned", where, assigned)
+			}
 		}
 	}
 }
