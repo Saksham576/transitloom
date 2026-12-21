@@ -3,6 +3,7 @@ package realtime
 import (
 	"archive/zip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -80,6 +81,34 @@ func TestPrepareDoesNotPublish(t *testing.T) {
 	}
 	if active, matched := s.Counts("feed"); active != 1 || matched != 1 {
 		t.Fatalf("public counts %d, %d", active, matched)
+	}
+}
+
+func TestFleetDecisionsStayPrivate(t *testing.T) {
+	s, now, path := newTestStore(t)
+	var gps VehicleReport
+	if err := json.Unmarshal([]byte(`{"id":"bus","line":"M1","tripId":"T1","latitude":38.4189,"longitude":27.1287,"serviceStatus":"outOfService"}`), &gps); err != nil {
+		t.Fatal(err)
+	}
+	if gps.ServiceStatus != "" {
+		t.Fatal("GPS accepted an agency-only field")
+	}
+	if _, matched := s.Upsert("feed", path, []VehicleReport{gps}); matched != 1 {
+		t.Fatal("lost the GPS assignment")
+	}
+	before := s.Active("feed")
+	off := gps
+	off.ServiceStatus = "outOfService"
+	old := gps
+	stale := now.Add(-StaleAfter - time.Second)
+	old.RecordedAt = &stale
+	in := report("next", 38.4189, 27.1287)
+	got, err := s.PrepareFleet(t.Context(), path, []VehicleReport{off, old, in}, *now, nil)
+	if err != nil || len(got) != 2 || got[0].MatchStatus != "offDuty" || got[0].TripID != "" || got[1].TripID != "T1" {
+		t.Fatalf("private batch: %+v, %v", got, err)
+	}
+	if !reflect.DeepEqual(s.Active("feed"), before) {
+		t.Fatal("private decisions changed published GPS positions")
 	}
 }
 

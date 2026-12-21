@@ -75,6 +75,10 @@ func ValidPosition(id string, lat, lon float64) bool {
 
 // Prepare validates and matches reports without publishing them. An empty zipPath leaves them unmatched.
 func (s *Store) Prepare(ctx context.Context, zipPath string, reports []VehicleReport, received time.Time) ([]Vehicle, error) {
+	return s.prepare(ctx, zipPath, reports, received, (*batchMatcher).match)
+}
+
+func (s *Store) prepare(ctx context.Context, zipPath string, reports []VehicleReport, received time.Time, match func(*batchMatcher, *Vehicle, VehicleReport)) ([]Vehicle, error) {
 	// Pushes and snapshots share the same limit without blocking readers.
 	select {
 	case s.matching <- struct{}{}:
@@ -113,7 +117,7 @@ func (s *Store) Prepare(ctx context.Context, zipPath string, reports []VehicleRe
 			speed := float32(float64(*r.SpeedKmh) / 3.6)
 			v.SpeedMetersPerSecond = &speed
 		}
-		matcher.match(&v, r.Line, r.TripID)
+		match(&matcher, &v, r)
 		positions = append(positions, v)
 	}
 	if err := ctx.Err(); err != nil {
@@ -438,6 +442,8 @@ type batchMatcher struct {
 	*schedule
 	services   map[int]map[string]bool
 	candidates map[tripWindow][]*trip
+	nearest    []int           // Reused within this batch only.
+	choices    []tripCandidate // Scratch space for the current private fleet report.
 }
 
 type tripWindow struct {
@@ -504,77 +510,102 @@ func secondsSinceMidnight(local time.Time) int {
 	return local.Hour()*3600 + local.Minute()*60 + local.Second()
 }
 
-// match fills in the route, trip, stop and delay of v. Without a match only the route, if the line names one, is set.
-func (s *batchMatcher) match(v *Vehicle, line, explicitTrip string) {
+// Resolve a route ID before considering short names, which can identify several routes.
+func (s *schedule) routesForLine(line string) []string {
+	if line == "" {
+		return nil
+	}
+	if _, ok := s.routeLabels[line]; ok {
+		return []string{line}
+	}
+	return s.routesByShortName[strings.ToLower(line)]
+}
+
+type tripCandidate struct {
+	trip              *trip
+	day, clock, index int
+	distance          float64
+}
+
+func (c tripCandidate) stop() stopTime { return c.trip.stops[c.index] }
+
+func (c tripCandidate) score() float64 {
+	if at := c.stop().scheduled; at >= 0 {
+		return c.distance + math.Abs(float64(c.clock-at))*2
+	}
+	return c.distance + 600
+}
+
+// A report can be for yesterday's late service or tomorrow's early departure.
+// A reported fleet trip goes through the same checks without scanning unrelated trips.
+func (s *batchMatcher) scanTrips(v *Vehicle, routes []string, reported *trip, allVisits bool, visit func(tripCandidate)) {
+	local := v.Timestamp.In(s.zone)
+	current := secondsSinceMidnight(local)
+	for _, offset := range [...]int{0, -1, 1} {
+		clock := current - offset*secondsPerDay
+		if clock < -earlyWindow {
+			continue
+		}
+		day := dayKey(local.AddDate(0, 0, offset))
+		var trips []*trip
+		if reported == nil {
+			trips = s.tripsNear(day, clock)
+		} else if s.servicesOn(day)[reported.serviceID] {
+			trips = []*trip{reported}
+		}
+		for _, t := range trips {
+			if len(routes) > 0 && !slices.Contains(routes, t.routeID) {
+				continue
+			}
+			if clock < t.first-earlyWindow || clock > t.last+lateWindow {
+				continue
+			}
+			indexes, dist := s.closestStops(t.stops, v, maxSnapMeters)
+			for _, idx := range indexes {
+				visit(tripCandidate{t, day, clock, idx, dist})
+				if !allVisits {
+					break
+				}
+			}
+		}
+	}
+}
+
+// GPS keeps the agency's explicit trip even when a delay cannot be estimated.
+func (s *batchMatcher) match(v *Vehicle, r VehicleReport) {
 	if s.schedule == nil {
 		return
 	}
-	local := v.Timestamp.In(s.zone)
-	var nowSec int
-
-	var resolvedRoute string
-	var candidates map[string]bool // nil: any route
-	if line = strings.TrimSpace(line); line != "" {
-		if _, ok := s.routeLabels[line]; ok {
-			resolvedRoute = line
-			candidates = map[string]bool{line: true}
-		} else if routes := s.routesByShortName[strings.ToLower(line)]; len(routes) > 0 {
-			resolvedRoute = routes[0]
-			candidates = map[string]bool{}
-			for _, id := range routes {
-				candidates[id] = true
-			}
-		}
-	}
-
-	var chosen *trip
-	chosenStop := -1
+	routes := s.routesForLine(strings.TrimSpace(r.Line))
+	var chosen tripCandidate
 	var explicit *trip
-	if id := strings.TrimSpace(explicitTrip); id != "" {
+	if id := strings.TrimSpace(r.TripID); id != "" {
 		explicit = s.tripsByID[id]
 	}
 	if explicit != nil {
-		chosen = explicit
-		chosenStop, _ = closestStop(chosen.stops, v.Latitude, v.Longitude, math.MaxFloat64)
-	} else {
-		// A report can be for yesterday's late service or tomorrow's early departure.
-		best := math.MaxFloat64
-		current := secondsSinceMidnight(local)
-		for _, offset := range [...]int{0, -1, 1} {
-			clock := current - offset*secondsPerDay
-			if clock < -earlyWindow {
-				continue
-			}
-			for _, t := range s.tripsNear(dayKey(local.AddDate(0, 0, offset)), clock) {
-				if candidates != nil && !candidates[t.routeID] {
-					continue
-				}
-				if clock < t.first-earlyWindow || clock > t.last+lateWindow {
-					continue
-				}
-				idx, dist := closestStop(t.stops, v.Latitude, v.Longitude, maxSnapMeters)
-				if idx < 0 {
-					continue
-				}
-				score := dist
-				if at := t.stops[idx].scheduled; at >= 0 {
-					score += math.Abs(float64(clock-at)) * 2
-				} else {
-					score += 600
-				}
-				if score < best {
-					best, chosen, chosenStop, nowSec = score, t, idx, clock
-				}
-			}
+		if indexes, _ := s.closestStops(explicit.stops, v, math.MaxFloat64); len(indexes) > 0 {
+			chosen.trip, chosen.index = explicit, indexes[0]
 		}
+	} else {
+		best := math.MaxFloat64
+		s.scanTrips(v, routes, nil, false, func(c tripCandidate) {
+			if score := c.score(); score < best {
+				chosen, best = c, score
+			}
+		})
 	}
-
-	if chosen == nil || chosenStop < 0 {
-		v.RouteID = resolvedRoute
-		v.RouteLabel = s.routeLabels[resolvedRoute]
+	if chosen.trip == nil {
+		if len(routes) > 0 {
+			v.RouteID = routes[0]
+			v.RouteLabel = s.routeLabels[v.RouteID]
+		}
 		return
 	}
+	s.assign(v, chosen, explicit != nil)
+}
 
+func (s *batchMatcher) assign(v *Vehicle, c tripCandidate, gpsExplicit bool) {
+	chosen, chosenStop, nowSec := c.trip, c.index, c.clock
 	ms := chosen.stops[chosenStop]
 	v.RouteID = chosen.routeID
 	v.RouteLabel = cmp.Or(s.routeLabels[chosen.routeID], chosen.routeID)
@@ -585,9 +616,9 @@ func (s *batchMatcher) match(v *Vehicle, line, explicitTrip string) {
 	if ms.scheduled < 0 {
 		return
 	}
-	if explicit != nil {
+	if gpsExplicit {
 		var ok bool
-		nowSec, ok = s.explicitClock(chosen, local, ms.scheduled)
+		nowSec, ok = s.explicitClock(chosen, v.Timestamp.In(s.zone), ms.scheduled)
 		if !ok {
 			return
 		}
@@ -622,18 +653,23 @@ func (s *schedule) activeServices(day int) map[string]bool {
 
 const metersPerDegreeLat = 111_320.0
 
-// Latitude alone rules out distant stops before the more expensive longitude calculation.
-func closestStop(stops []stopTime, lat, lon, limit float64) (int, float64) {
-	best, bestDist := -1, math.MaxFloat64
+// Keep all equally close visits in stop sequence order, including a loop's return stop.
+func (s *batchMatcher) closestStops(stops []stopTime, v *Vehicle, limit float64) ([]int, float64) {
+	s.nearest = s.nearest[:0]
+	best := limit
 	for i, st := range stops {
-		if !st.hasCoord || math.Abs(lat-st.lat)*metersPerDegreeLat > min(limit, bestDist) {
+		if !st.hasCoord || math.Abs(v.Latitude-st.lat)*metersPerDegreeLat > best {
 			continue
 		}
-		if d := distanceMeters(lat, lon, st.lat, st.lon); d <= limit && d < bestDist {
-			best, bestDist = i, d
+		if d := distanceMeters(v.Latitude, v.Longitude, st.lat, st.lon); d <= best {
+			if d < best {
+				s.nearest = s.nearest[:0]
+				best = d
+			}
+			s.nearest = append(s.nearest, i)
 		}
 	}
-	return best, bestDist
+	return s.nearest, best
 }
 
 // distanceMeters is an equirectangular approximation, which is close enough for snapping within a kilometre or two.

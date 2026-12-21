@@ -150,3 +150,29 @@ func TestPrepareSnapshotWithoutSchedule(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeServiceStatus(t *testing.T) {
+	for _, tc := range []struct{ field, want string }{
+		{"", "unknown"},
+		{`,"serviceStatus":"unknown"`, "unknown"},
+		{`,"serviceStatus":"inService"`, "inService"},
+		{`,"serviceStatus":"outOfService"`, "outOfService"},
+		{`,"serviceStatus":"off"`, "invalid"},
+		{`,"serviceStatus":""`, "invalid"},
+		{`,"serviceStatus":null`, "invalid"},
+		{`,"serviceStatus":false`, "invalid"},
+		{`,"serviceStatus":{"value":"inService"}`, "invalid"},
+	} {
+		input := strings.TrimSuffix(row("bus", now), "}") + tc.field + "}"
+		got, stats, err := DecodeSnapshot(snapshot(input, row("other", now)), now)
+		if err != nil || len(got) != 2 || stats.Valid != 2 || got[0].ServiceStatus != tc.want || got[1].ServiceStatus != "unknown" {
+			t.Errorf("%s: want %q, got %+v (%v)", tc.field, tc.want, got, err)
+		}
+	}
+	for _, field := range []string{`,"serviceStatus":`, `,"serviceStatus":"unknown","serviceStatus":"outOfService"`} {
+		input := strings.TrimSuffix(row("bus", now), "}") + field + "}"
+		if got, _, err := DecodeSnapshot(snapshot(input), now); !errors.Is(err, ErrInvalidSnapshot) || got != nil {
+			t.Fatalf("accepted invalid status field %s", field)
+		}
+	}
+}

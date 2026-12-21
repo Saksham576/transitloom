@@ -133,7 +133,7 @@ func readReport(dec *json.Decoder) (realtime.VehicleReport, error) {
 	var r realtime.VehicleReport
 	var lat, lon *float64
 	var recorded string
-	var speed, bearing json.RawMessage
+	var speed, bearing, status json.RawMessage
 	err := readObject(dec, func(key string) error {
 		switch key {
 		case "id":
@@ -148,6 +148,8 @@ func readReport(dec *json.Decoder) (realtime.VehicleReport, error) {
 			return dec.Decode(&r.Line)
 		case "tripId":
 			return dec.Decode(&r.TripID)
+		case "serviceStatus":
+			return dec.Decode(&status)
 		case "speedKmh":
 			return dec.Decode(&speed)
 		case "bearing":
@@ -167,7 +169,23 @@ func readReport(dec *json.Decoder) (realtime.VehicleReport, error) {
 	r.Latitude, r.Longitude, r.RecordedAt = *lat, *lon, &at
 	r.SpeedKmh = motion(speed, realtime.MaxSpeedKmh)
 	r.Bearing = motion(bearing, realtime.MaxBearing)
+	r.ServiceStatus = serviceStatus(status)
 	return r, nil
+}
+
+// Keep the position even when the provider's duty flag cannot be trusted.
+func serviceStatus(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return realtime.ServiceUnknown
+	}
+	var value string
+	if json.Unmarshal(raw, &value) == nil {
+		switch value {
+		case realtime.ServiceUnknown, realtime.InService, realtime.OutOfService:
+			return value
+		}
+	}
+	return "invalid"
 }
 
 func motion(raw json.RawMessage, limit float64) *float32 {

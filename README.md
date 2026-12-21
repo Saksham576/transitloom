@@ -396,6 +396,21 @@ The server reloads enabled sources at startup and checks for changes every 30 se
 
 Successful responses replace the private in-memory list. An explicit `{"vehicles":[]}` clears it. Failed requests preserve the last good positions until five minutes after their measurement times. Polling runs every 15, 30 or 60 seconds. Network and server failures double the interval up to five minutes. For 429 and 503, a [Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3) deadline can extend the wait. A 401 or 403 pauses polling until the configuration changes or the server restarts. Restarting clears the list and retry state.
 
+Each vehicle needs a unique `id`, WGS84 `latitude` and `longitude`, and an RFC 3339 measurement time in `recordedAt`. Use the published GTFS route ID or short name for `line` and the assigned GTFS trip ID for `tripId`. Omit either field if unknown. The optional `serviceStatus` describes the vehicle's duty at measurement time.
+
+```json
+{
+  "vehicles": [
+    {"id":"bus-12","latitude":38.4189,"longitude":27.1287,"recordedAt":"2026-12-18T09:12:00+03:00","line":"M1","tripId":"T1","serviceStatus":"inService"},
+    {"id":"bus-15","latitude":38.4195,"longitude":27.1293,"recordedAt":"2026-12-18T09:12:00+03:00","serviceStatus":"outOfService"}
+  ]
+}
+```
+
+The snapshot decoder accepts `inService`, `outOfService` and `unknown`. Omission means `unknown`. The new private fleet matcher retains the position and withholds the trip for an invalid status or an explicit `outOfService`, even when a trip ID is present. It checks reported trips against the line, local service day, trip window and distance to a stop. A plausible code alone cannot prove the actual dispatch assignment.
+
+This matching policy is currently available through `Store.PrepareFleet` for testing. Live polling and connection tests still use the original matcher. The GPS push endpoint does not use `serviceStatus`.
+
 Use a public HTTPS endpoint on port 443 with no user information, query or fragment. Keep credentials out of the path. The available modes are `none`, `bearer` (`Authorization: Bearer …`) and `apiKey` (`X-API-Key`). A token must contain 1–8,192 printable ASCII characters without spaces. Changing the exact URL or authentication method requires a new credential for authenticated access. Switching to `none` removes the stored credential.
 
 Transitloom uses [AES-256-GCM with a random nonce](https://pkg.go.dev/crypto/cipher#NewGCMWithRandomNonce) to bind each encrypted credential to its feed, URL and authentication method. Set `TRANSITLOOM_VEHICLE_SOURCE_KEY_FILE` to a file containing exactly 32 random binary bytes. The server reads it at startup. Without a usable key, authenticated requests fail closed and operators can still disable or remove a source.
