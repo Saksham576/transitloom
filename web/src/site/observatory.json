@@ -1,14 +1,14 @@
 {
   "source": "MobilityData Mobility Database",
   "sourceUrl": "https://mobilitydatabase.org/",
-  "updatedAt": "2026-12-21",
+  "updatedAt": "2026-12-28",
   "countries": [
     {
       "code": "US",
       "gtfsFeeds": 1734,
       "realtimeFeeds": 825,
-      "activeGtfs": 935,
-      "inactiveGtfs": 799,
+      "activeGtfs": 931,
+      "inactiveGtfs": 803,
       "providerCount": 1473,
       "sampleCities": [
         "Portland",
@@ -19,13 +19,13 @@
         "San Diego County"
       ],
       "lat": 39.04,
-      "lon": -96.94
+      "lon": -96.95
     },
     {
       "code": "FR",
-      "gtfsFeeds": 800,
-      "realtimeFeeds": 422,
-      "activeGtfs": 512,
+      "gtfsFeeds": 801,
+      "realtimeFeeds": 423,
+      "activeGtfs": 513,
       "inactiveGtfs": 288,
       "providerCount": 346,
       "sampleCities": [
@@ -36,7 +36,7 @@
         "Auxerre",
         "Vannes"
       ],
-      "lat": 46.34,
+      "lat": 46.35,
       "lon": 3.15
     },
     {
@@ -61,8 +61,8 @@
       "code": "CA",
       "gtfsFeeds": 239,
       "realtimeFeeds": 285,
-      "activeGtfs": 139,
-      "inactiveGtfs": 100,
+      "activeGtfs": 138,
+      "inactiveGtfs": 101,
       "providerCount": 216,
       "sampleCities": [
         "London",
@@ -91,14 +91,14 @@
         "Barcelona"
       ],
       "lat": 40.7,
-      "lon": -2.51
+      "lon": -2.49
     },
     {
       "code": "IT",
       "gtfsFeeds": 191,
       "realtimeFeeds": 81,
-      "activeGtfs": 121,
-      "inactiveGtfs": 70,
+      "activeGtfs": 123,
+      "inactiveGtfs": 68,
       "providerCount": 202,
       "sampleCities": [
         "Rapallo",
@@ -133,18 +133,18 @@
       "code": "PL",
       "gtfsFeeds": 74,
       "realtimeFeeds": 18,
-      "activeGtfs": 35,
-      "inactiveGtfs": 39,
+      "activeGtfs": 36,
+      "inactiveGtfs": 38,
       "providerCount": 67,
       "sampleCities": [
         "Wrocław",
         "Szczecin",
-        "Poznań County",
+        "Poznań",
         "Przemyśl",
         "Krosno",
         "Bydgoszcz"
       ],
-      "lat": 51.37,
+      "lat": 51.36,
       "lon": 19.4
     },
     {
@@ -180,8 +180,8 @@
         "Ulm",
         "Landkreis Freudenstadt"
       ],
-      "lat": 48.01,
-      "lon": 12.57
+      "lat": 48.54,
+      "lon": 12.77
     },
     {
       "code": "SE",
@@ -196,8 +196,8 @@
         "Umeå kommun",
         "Kiruna kommun"
       ],
-      "lat": 43.3,
-      "lon": 16.45
+      "lat": 43.35,
+      "lon": 14.66
     },
     {
       "code": "PT",
@@ -221,8 +221,8 @@
       "code": "GB",
       "gtfsFeeds": 48,
       "realtimeFeeds": 0,
-      "activeGtfs": 42,
-      "inactiveGtfs": 6,
+      "activeGtfs": 35,
+      "inactiveGtfs": 13,
       "providerCount": 48,
       "sampleCities": [
         "Surrey",
@@ -232,8 +232,8 @@
         "Brighton and Hove",
         "Scottish Borders"
       ],
-      "lat": 51.43,
-      "lon": -1.27
+      "lat": 51.38,
+      "lon": -1.31
     },
     {
       "code": "RO",
@@ -338,7 +338,7 @@
         "Péruwelz"
       ],
       "lat": 50.25,
-      "lon": 5.42
+      "lon": 5.41
     },
     {
       "code": "BR",
@@ -499,7 +499,7 @@
         "Alytaus miesto savivaldybė"
       ],
       "lat": 55.12,
-      "lon": 23.69
+      "lon": 23.7
     },
     {
       "code": "TH",
@@ -527,7 +527,7 @@
         "Saint-Gingolph",
         "Meyrin"
       ],
-      "lat": 46.99,
+      "lat": 46.88,
       "lon": 6.35
     },
     {
@@ -590,9 +590,9 @@
       "providerCount": 8,
       "sampleCities": [
         "Duren Sawit",
-        "Rambutan",
-        "Ciracas",
-        "Menteng",
+        "Alang-Alang Lebar",
+        "Makasar",
+        "Tanah Abang",
         "Cempaka Putih",
         "Bogor"
       ],
@@ -676,6 +676,20 @@
       "lon": 16.67
     },
     {
+      "code": "SI",
+      "gtfsFeeds": 7,
+      "realtimeFeeds": 0,
+      "activeGtfs": 5,
+      "inactiveGtfs": 2,
+      "providerCount": 6,
+      "sampleCities": [
+        "Koper / Capodistria",
+        "Maribor"
+      ],
+      "lat": 46.15,
+      "lon": 14.46
+    },
+    {
       "code": "SK",
       "gtfsFeeds": 7,
       "realtimeFeeds": 0,
@@ -696,14 +710,14 @@
       "code": "EG",
       "gtfsFeeds": 6,
       "realtimeFeeds": 0,
-      "activeGtfs": 2,
-      "inactiveGtfs": 4,
+      "activeGtfs": 4,
+      "inactiveGtfs": 2,
       "providerCount": 4,
       "sampleCities": [
         "Portsaid"
       ],
       "lat": 29.7,
-      "lon": 31.31
+      "lon": 31.32
     },
     {
       "code": "NO",
@@ -715,34 +729,6 @@
       "sampleCities": [],
       "lat": 60.03,
       "lon": 11.93
-    },
-    {
-      "code": "SI",
-      "gtfsFeeds": 6,
-      "realtimeFeeds": 0,
-      "activeGtfs": 4,
-      "inactiveGtfs": 2,
-      "providerCount": 5,
-      "sampleCities": [
-        "Koper / Capodistria"
-      ],
-      "lat": 46.15,
-      "lon": 14.46
-    },
-    {
-      "code": "DZ",
-      "gtfsFeeds": 5,
-      "realtimeFeeds": 3,
-      "activeGtfs": 3,
-      "inactiveGtfs": 2,
-      "providerCount": 5,
-      "sampleCities": [
-        "Rouiba District",
-        "Tinduf Disctrict",
-        "Sidi M'Hamed District"
-      ],
-      "lat": 49.34,
-      "lon": -48.8
     },
     {
       "code": "GR",
@@ -801,6 +787,36 @@
       "lon": 9.72
     },
     {
+      "code": "CN",
+      "gtfsFeeds": 4,
+      "realtimeFeeds": 0,
+      "activeGtfs": 4,
+      "inactiveGtfs": 0,
+      "providerCount": 4,
+      "sampleCities": [
+        "Kwun Tong District",
+        "Tai Po District",
+        "Chenggong District"
+      ],
+      "lat": 25.44,
+      "lon": 108.82
+    },
+    {
+      "code": "DZ",
+      "gtfsFeeds": 4,
+      "realtimeFeeds": 2,
+      "activeGtfs": 1,
+      "inactiveGtfs": 3,
+      "providerCount": 4,
+      "sampleCities": [
+        "Rouiba District",
+        "Tinduf Disctrict",
+        "Sidi M'Hamed District"
+      ],
+      "lat": 57.64,
+      "lon": -65.51
+    },
+    {
       "code": "ET",
       "gtfsFeeds": 4,
       "realtimeFeeds": 0,
@@ -838,21 +854,6 @@
       ],
       "lat": 41.14,
       "lon": 21.15
-    },
-    {
-      "code": "CN",
-      "gtfsFeeds": 3,
-      "realtimeFeeds": 0,
-      "activeGtfs": 3,
-      "inactiveGtfs": 0,
-      "providerCount": 3,
-      "sampleCities": [
-        "Kwun Tong District",
-        "Tai Po District",
-        "Chenggong District"
-      ],
-      "lat": 22.08,
-      "lon": 110.04
     },
     {
       "code": "CR",
