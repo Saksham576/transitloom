@@ -1,12 +1,27 @@
 # Transitloom
 
-[English](README.md) · [Katkı rehberi](CONTRIBUTING.md) · [Yol haritası](ROADMAP.md) · [Topluluk](https://github.com/austeralabs/transitloom/discussions)
+[English](README.md) · [Tokyo demosu](#tokyo-demosu) · [Katkı rehberi](CONTRIBUTING.md) · [Yol haritası](ROADMAP.md) · [Topluluk](https://github.com/austeralabs/transitloom/discussions)
 
 **Hiçbir şehrin otobüsleri haritada eksik kalmasın.**
 
 Bir yolcu son otobüsün saatini aradığında, belediyenin elindeki güncel tarifeyi kullandığı uygulamada da görebilmeli. Transitloom ulaşım kurumlarının hat, durak ve sefer bilgilerini kendi sunucularında hazırlamasına, denetlemesine ve yayımlamasına yardımcı olur.
 
 Panelden mevcut bir GTFS dosyasını yükleyebilir, bir veri adresi bağlayabilir veya sıfırdan tarife oluşturabilirsin. Transitloom yayından önce veriyi denetler ve örnek yolculukları sınar. Denetim başarısız olursa son çalışan sürüm yayında kalır. Kurum, tarife ve canlı veri için üretilen sabit adresleri yolcu uygulamalarına iletir. Her uygulama veriyi kendi sürecinde değerlendirir.
+
+## Tokyo demosu
+
+**Altı dakika kazanmak için iki kez aktarma yapar mıydın?** Kinshicho’dan Monzen-nakacho’ya 東22 otobüsüyle aktarmasız yolculuk 30 dakika, iki aktarmalı seçenek 24 dakika sürüyor. İki süreye de yürüyüş dahil. [Senin seçimini ve nedenini duymak isteriz.](https://github.com/austeralabs/transitloom/discussions/21)
+
+<details>
+<summary>40 saniyelik panel turunu izle · GTFS denetimi, duraklar ve rota önizlemesi</summary>
+
+![Tokyo panelinde Toei veri denetimi, 09.00 otobüsünün kalkış durağı ve 1 Ocak 2027 saat 08.58 için iki yolculuk seçeneği](docs/community/tokyo-tr.gif)
+
+</details>
+
+[GIF’i aç](docs/community/tokyo-tr.gif) · [Aramayı tekrarla ve veriyi incele](docs/community/tokyo.md#türkçe)
+
+Bu bağımsız önizleme, 1 Ocak 2027 saat 08.58 için Tokyo yerel saatiyle yalnızca Toei tarifelerini kullanır. [Toei Bus](https://ckan.odpt.org/dataset/b_bus_gtfs_jp-toei) ve [Toei Rail](https://ckan.odpt.org/dataset/train-toei) verilerini Bureau of Transportation, Tokyo Metropolitan Government, ODPT üzerinden [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ile sunuyor.
 
 ## İlk katkını seç
 
