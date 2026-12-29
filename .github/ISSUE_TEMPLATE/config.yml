@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Meet the community or ask a question
+    url: https://github.com/austeralabs/transitloom/discussions
+    about: Share a city, introduce yourself or ask for help. Türkçe yazabilirsin.
   - name: Report a security vulnerability
     url: https://github.com/austeralabs/transitloom/security/advisories/new
     about: Please report security issues privately rather than opening a public issue.

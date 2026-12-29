@@ -1,17 +1,47 @@
 # Transitloom
 
+[Türkçe](README.tr.md) · [Try the demo locally](#run-locally) · [Contribute without coding](#contribute-without-coding) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/austeralabs/transitloom/discussions)
+
 **No city's buses should be missing from the map.**
 
-Riders plan their trips in Google Maps, Moovit, Apple Maps and similar apps. Those apps can only show a city's buses, trams and ferries when the city publishes its timetables as GTFS, and live times as GTFS-RT, at addresses they can read, correct and up to date, every day. Large agencies have teams for this. Most cities do not: their data sits in spreadsheets, goes stale, or never gets published, and riders see nothing.
+Transitloom helps transit agencies check, edit and publish timetables and live updates on their own servers. Staff can start with a GTFS file, a URL or a blank page, preview journeys and share stable feed addresses with Google Maps, Moovit and other rider apps.
 
-Transitloom gives any transit agency, however small, the means to do it well, on infrastructure it can own, read and run itself. It takes a city's GTFS from a file, an address or a blank page; checks it; lets staff correct it in a web panel; and keeps publishing it, with live data, at fixed addresses the agency gives to Google Maps, Moovit and other apps. Each city also gets a routing API with API keys, and a route preview in the panel shows riders' trips before they do.
+## Inside the İzmir demo
+
+[Watch the 36-second panel tour](docs/community/demo.gif) · [Publication overview](docs/community/overview.png) · [Stop-time editor](docs/community/stop-times.png)
+
+<details>
+<summary>Play the tour here with English and Turkish captions</summary>
+
+![The demo flags out-of-order stop times on İZBAN trip 1793, previews a repair and publishes Metro and Tramvay while İZBAN stays blocked.](docs/community/demo.gif)
+
+</details>
+
+![İzmir demo dashboard showing two published agencies and two with timetable problems](docs/community/overview.png)
+
+These screenshots show a test installation using public data. A previewed repair can fix stop times, but the agency still needs a current calendar. The demo shows publication on the test server only.
+
+## Contribute without coding
+
+Which route is hard to look up in your city? [Tell us in Discussions](https://github.com/austeralabs/transitloom/discussions/21). English and Turkish are both welcome.
+
+| If you have | One useful contribution |
+| --- | --- |
+| 2 minutes | [Share an official timetable](https://github.com/austeralabs/transitloom/issues/new?template=city-source.yml). A public web page or PDF is useful even if you cannot find a GTFS file. |
+| 15 minutes | [Review Turkish wording or a guide](https://github.com/austeralabs/transitloom/issues?q=is%3Aissue+is%3Aopen+label%3A%22no+code%22). Comment with the phrase you found and a clearer alternative. |
+
+A GitHub account is enough for either task. Share public links only. Keep keys, private feed addresses and personal information out of posts and screenshots.
+
+### Prefer to code?
+
+[Pick a first code change](https://github.com/austeralabs/transitloom/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22+-label%3A%22no+code%22) and follow the [contribution guide](CONTRIBUTING.md). A small Go test can take about 30 minutes after setup.
 
 ## Why Transitloom
 
 Good open tools exist for single steps: GTFS editors change files, the [MobilityData GTFS validator](https://github.com/MobilityData/gtfs-validator) reports problems, and trip planners such as [MOTIS](https://github.com/motis-project/motis) and OpenTripPlanner plan routes from data that is already good. An agency still has to join them up, host the result and keep it running. Transitloom is the whole path in one install:
 
 - **From raw file to public feed.** Upload, link or type in the data; Transitloom checks it with the MobilityData validator, applies corrections over the original file so the rest of the feed stays as the agency sent it, and serves stable `gtfs.zip` and `gtfs-rt` addresses.
-- **Nothing broken reaches riders.** Every publish is checked and tried on sample trips first. Data that fails stays out, the last good version stays live, and a release can be rolled back.
+- **Checks before publication.** Every publish is checked and tried on sample trips first. Data that fails stays out, the last good version stays live, and a release can be rolled back.
 - **It keeps running on its own.** Sources are refreshed every night, GTFS-RT is passed on with caching, and the panel and a webhook warn about expiring data, failing live feeds, disks and backups.
 - **Built for the people who run a city's transit.** The panel speaks in lines, stops and timetables rather than GTFS tables, and works in English and Turkish.
 - **One command to run it.** A single Ubuntu server with Docker is enough; a setup wizard takes a fresh install to its first published route.
@@ -24,7 +54,7 @@ Transitloom is open core. Everything in this repository is under the [GNU Affero
 
 **The core stays AGPL.** Code under the AGPL will not be relicensed, and features that are in the core today will not be moved behind the Enterprise License. Paid features are only those that larger installs need: more than one panel user, publish approval between them, the change history views, and more than one city on a server.
 
-Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+Read the [contribution guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md). The [roadmap](ROADMAP.md) explains how to propose the next change.
 
 ## Run locally
 
