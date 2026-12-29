@@ -14,6 +14,7 @@ import (
 	"github.com/austeralabs/transitloom/internal/platform/auth"
 	"github.com/austeralabs/transitloom/internal/platform/httpx"
 	"github.com/austeralabs/transitloom/internal/platform/ids"
+	"github.com/austeralabs/transitloom/internal/vehiclepull"
 )
 
 const (
@@ -475,10 +476,18 @@ type serviceAlert struct {
 
 type realtimeState struct {
 	fleetSource
-	ActiveVehicles  int            `json:"activeVehicles"`
-	MatchedVehicles int            `json:"matchedVehicles"`
-	HasVehicleKey   bool           `json:"hasVehicleKey"`
-	Alerts          []serviceAlert `json:"alerts"`
+	ActiveVehicles  int `json:"activeVehicles"`
+	MatchedVehicles int `json:"matchedVehicles"`
+	*agencyDecisions
+	HasVehicleKey bool           `json:"hasVehicleKey"`
+	Alerts        []serviceAlert `json:"alerts"`
+}
+
+// agencyDecisions splits the vehicles without a trip. It is absent for GPS.
+type agencyDecisions struct {
+	UncertainVehicles int `json:"uncertainVehicles"`
+	UnmatchedVehicles int `json:"unmatchedVehicles"`
+	OffDutyVehicles   int `json:"offDutyVehicles"`
 }
 
 // nonEmpty returns s, or nil when it is empty.
@@ -510,12 +519,10 @@ func (p *panel) listServiceAlerts(w http.ResponseWriter, r *http.Request, _ *aut
 	if snap == nil {
 		out.ActiveVehicles, out.MatchedVehicles = p.Vehicles.Counts(feed.ID)
 	} else {
-		out.ActiveVehicles = len(snap.Vehicles)
-		for _, v := range snap.Vehicles {
-			if v.TripID != "" {
-				out.MatchedVehicles++
-			}
-		}
+		var stats vehiclepull.Stats
+		stats.CountDecisions(snap.Vehicles)
+		out.ActiveVehicles, out.MatchedVehicles = len(snap.Vehicles), stats.Matched
+		out.agencyDecisions = &agencyDecisions{stats.Uncertain, stats.Unmatched, stats.OffDuty}
 	}
 	for _, a := range alerts {
 		out.Alerts = append(out.Alerts, serviceAlert{

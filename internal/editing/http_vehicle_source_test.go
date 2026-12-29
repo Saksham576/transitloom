@@ -122,7 +122,7 @@ func (h *sourceHarness) Probe(ctx context.Context, s feeds.VehicleSource) (vehic
 	if h.probeError != nil {
 		return vehiclepull.Report{}, h.probeError
 	}
-	return vehiclepull.Report{Stats: vehiclepull.Stats{Total: 5, Valid: 3, Stale: 1, Future: 1, Matched: 2}, HasSchedule: true}, nil
+	return vehiclepull.Report{Stats: vehiclepull.Stats{Total: 5, Valid: 3, Stale: 1, Future: 1, Matched: 2, Uncertain: 1}, HasSchedule: true}, nil
 }
 
 func (h *sourceHarness) request(user *auth.User, method, id, suffix string, body any, match string, want int) *httptest.ResponseRecorder {
@@ -236,6 +236,56 @@ func TestPanelSourceDoesNotMarkPublicRealtime(t *testing.T) {
 	}
 }
 
+func TestPanelFleetDecisions(t *testing.T) {
+	h := newSourceHarness(t)
+	h.request(h.editor, "PUT", h.id, "vehicle-source", sourceBody(), "", 200)
+	now := time.Now()
+	h.snap = vehiclepull.Snapshot{
+		AsOf: now, Status: vehiclepull.Status{Revision: h.current.Revision, LastSuccessAt: now},
+		Vehicles: []realtime.Vehicle{
+			{ID: "A", TripID: "T1", MatchStatus: realtime.Matched, MatchMethod: "continuity", ServiceDay: 20261225},
+			{ID: "B", MatchStatus: realtime.Uncertain, MatchMethod: "none", MatchReason: "ambiguous"},
+			{ID: "C", MatchStatus: realtime.Unmatched, MatchMethod: "none", MatchReason: "noCandidate"},
+			{ID: "D", MatchStatus: realtime.OffDuty, MatchMethod: "none", MatchReason: "reportedOffDuty"},
+		},
+	}
+	for _, path := range []string{"vehicles", "service-alerts"} {
+		h.request(nil, "GET", h.id, path, nil, "", 401)
+		h.request(h.editor, "GET", h.other, path, nil, "", 404)
+		h.request(h.admin, "GET", h.foreign, path, nil, "", 404)
+	}
+	rec := h.request(h.editor, "GET", h.id, "vehicles", nil, "", 200)
+	var fleet struct{ Vehicles []panelVehicle }
+	decode(t, rec, 200, &fleet)
+	if len(fleet.Vehicles) != 4 || strings.Contains(strings.ToLower(rec.Body.String()), "serviceday") {
+		t.Fatalf("fleet: %s", rec.Body)
+	}
+	for i, want := range h.snap.Vehicles {
+		v := fleet.Vehicles[i]
+		if v.ID != want.ID || v.MatchStatus != want.MatchStatus || v.MatchMethod != want.MatchMethod || v.MatchReason != want.MatchReason || (v.TripID != nil) != (i == 0) {
+			t.Errorf("vehicle %d: %+v", i, v)
+		}
+	}
+	var summary struct {
+		ActiveVehicles, MatchedVehicles, UncertainVehicles, UnmatchedVehicles, OffDutyVehicles int
+	}
+	decode(t, h.request(h.editor, "GET", h.id, "service-alerts", nil, "", 200), 200, &summary)
+	if summary.ActiveVehicles != 4 || summary.MatchedVehicles != 1 || summary.UncertainVehicles != 1 || summary.UnmatchedVehicles != 1 || summary.OffDutyVehicles != 1 {
+		t.Fatalf("summary: %+v", summary)
+	}
+
+	// GPS answers stay as they were.
+	body := sourceBody()
+	body["enabled"], body["revision"] = false, h.current.Revision
+	h.request(h.editor, "PUT", h.id, "vehicle-source", body, "", 200)
+	h.gps.Upsert(h.id, "", []realtime.VehicleReport{{ID: "A", Latitude: 41}})
+	for _, path := range []string{"vehicles", "service-alerts"} {
+		if text := h.request(h.editor, "GET", h.id, path, nil, "", 200).Body.String(); strings.Contains(text, "matchStatus") || strings.Contains(text, "uncertainVehicles") {
+			t.Errorf("GPS %s gained agency fields: %s", path, text)
+		}
+	}
+}
+
 func TestVehicleSourceLifecycle(t *testing.T) {
 	h := newSourceHarness(t)
 	body := sourceBody()
@@ -310,7 +360,7 @@ func TestVehicleSourceLifecycle(t *testing.T) {
 	}
 	read("agencyApi", "waiting", 0, 0, 0)
 	now := time.Now()
-	h.snap = vehiclepull.Snapshot{AsOf: now, Status: vehiclepull.Status{Revision: settings.Revision, LastAttemptAt: now, LastSuccessAt: now, NextAttemptAt: now.Add(30 * time.Second)}, Vehicles: []realtime.Vehicle{{ID: "A", Latitude: 39, TripID: "T", Timestamp: now}, {ID: "B", Timestamp: now}}}
+	h.snap = vehiclepull.Snapshot{AsOf: now, Status: vehiclepull.Status{Revision: settings.Revision, LastAttemptAt: now, LastSuccessAt: now, NextAttemptAt: now.Add(30 * time.Second)}, Vehicles: []realtime.Vehicle{{ID: "A", Latitude: 39, TripID: "T", MatchStatus: realtime.Matched, Timestamp: now}, {ID: "B", Timestamp: now}}}
 	read("agencyApi", "live", 39, 2, 1)
 	h.snap.Status.ErrorCode = "timeout"
 	read("agencyApi", "error", 39, 2, 1)

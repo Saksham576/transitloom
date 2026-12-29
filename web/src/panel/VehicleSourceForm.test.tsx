@@ -9,7 +9,7 @@ import { changeDraft, sourceDraft } from './vehicleSource'
 const status: VehicleSourceStatus = {
   revision: 'r1', state: 'live', lastSuccessAt: '2026-12-18T12:45:00Z', lastAttemptAt: '2026-12-18T12:45:00Z',
   nextAttemptAt: '2026-12-18T12:45:30Z', errorCode: null, hasSchedule: true,
-  stats: { total: 10, valid: 7, matched: 6, stale: 2, future: 1 },
+  stats: { total: 10, valid: 7, matched: 3, uncertain: 4, unmatched: 0, offDuty: 5, stale: 2, future: 1 },
 }
 const saved: SavedVehicleSource = {
   configured: true, enabled: true, revision: 'r1', authKind: 'bearer', url: 'https://agency.example/fleet',
@@ -40,8 +40,8 @@ it('renders the stored key as a marker and an empty password field in both langu
 
 it('reports usable, matched and rejected measurements and the schedule separately', () => {
   const html = renderToStaticMarkup(<TestReport report={{ ...status, hasSchedule: false }} />)
-  for (const text of ['10', '7', '6', '2', '1', 'No published schedule']) expect(html).toContain(text)
-  expect(renderToStaticMarkup(<TestReport report={{ ...status, stats: { total: 0, valid: 0, matched: 0, stale: 0, future: 0 } }} />)).toContain('empty list')
+  for (const text of ['>10<', '>7<', '>3<', '>4<', '>0<', '>5<', '2 stale', '1 future', 'first measurement', 'No published schedule']) expect(html).toContain(text)
+  expect(renderToStaticMarkup(<TestReport report={{ ...status, stats: { total: 0, valid: 0, matched: 0, uncertain: 0, unmatched: 0, offDuty: 0, stale: 0, future: 0 } }} />)).toContain('empty list')
 })
 
 it('distinguishes stale responses, rejected credentials, and interrupted polling from a healthy connection', () => {

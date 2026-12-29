@@ -25,6 +25,10 @@ type panelVehicle struct {
 	StopID       *string   `json:"stopId"`
 	StopName     *string   `json:"stopName"`
 	DelaySeconds *int      `json:"delaySeconds"`
+	// Only the agency API explains its decisions. GPS vehicles have a trip or none.
+	MatchStatus string `json:"matchStatus,omitempty"`
+	MatchMethod string `json:"matchMethod,omitempty"`
+	MatchReason string `json:"matchReason,omitempty"`
 }
 
 type vehicleSnapshot struct {
@@ -68,6 +72,7 @@ func (p *panel) listVehicles(w http.ResponseWriter, r *http.Request, _ *auth.Use
 			Bearing: v.Bearing, RouteID: nonEmpty(v.RouteID), RouteLabel: nonEmpty(v.RouteLabel),
 			TripID: nonEmpty(v.TripID), StopID: nonEmpty(v.CurrentStopID), StopName: nonEmpty(v.CurrentStopName),
 			DelaySeconds: v.DelaySeconds,
+			MatchStatus:  v.MatchStatus, MatchMethod: v.MatchMethod, MatchReason: v.MatchReason,
 		}
 		if v.SpeedMetersPerSecond != nil {
 			kmh := *v.SpeedMetersPerSecond * 3.6

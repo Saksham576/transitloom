@@ -24,22 +24,66 @@ var (
 	ErrNoCurrentPositions = errors.New("all vehicle positions are outside the time window")
 )
 
-// Stats counts measurements before and after filtering. Matching follows decoding.
+// Stats counts measurements before and after filtering, then the matching decisions about the resulting list.
 type Stats struct {
-	Total   int `json:"total"`
-	Valid   int `json:"valid"`
-	Stale   int `json:"stale"`
-	Future  int `json:"future"`
-	Matched int `json:"matched"`
+	Total     int `json:"total"`
+	Valid     int `json:"valid"`
+	Stale     int `json:"stale"`
+	Future    int `json:"future"`
+	Matched   int `json:"matched"`
+	Uncertain int `json:"uncertain"`
+	Unmatched int `json:"unmatched"`
+	OffDuty   int `json:"offDuty"`
+}
+
+// CountDecisions replaces the matching totals with those of the given list.
+func (s *Stats) CountDecisions(positions []realtime.Vehicle) {
+	s.Matched, s.Uncertain, s.Unmatched, s.OffDuty = 0, 0, 0, 0
+	for _, v := range positions {
+		switch v.MatchStatus {
+		case realtime.Matched:
+			s.Matched++
+		case realtime.Unmatched:
+			s.Unmatched++
+		case realtime.OffDuty:
+			s.OffDuty++
+		default:
+			s.Uncertain++
+		}
+	}
 }
 
 // Matcher prepares positions without updating the public GPS store.
 type Matcher interface {
 	Prepare(context.Context, string, []realtime.VehicleReport, time.Time) ([]realtime.Vehicle, error)
+	PrepareFleet(context.Context, string, []realtime.VehicleReport, time.Time, map[string]realtime.Vehicle) ([]realtime.Vehicle, error)
 }
 
-// PrepareSnapshot uses a single clock reading for validation and matching, without publishing positions.
+// PrepareFleetSnapshot decodes and matches an agency list without publishing it. previous holds the last vehicles
+// matched against the same schedule, by ID.
+func PrepareFleetSnapshot(ctx context.Context, matcher Matcher, zipPath string, body []byte, received time.Time, previous map[string]realtime.Vehicle) ([]realtime.Vehicle, Stats, error) {
+	positions, stats, err := prepareSnapshot(ctx, body, received, func(reports []realtime.VehicleReport) ([]realtime.Vehicle, error) {
+		return matcher.PrepareFleet(ctx, zipPath, reports, received, previous)
+	})
+	stats.CountDecisions(positions)
+	return positions, stats, err
+}
+
+// PrepareSnapshot matches like the GPS bridge does. The pilot compares PrepareFleetSnapshot with it.
 func PrepareSnapshot(ctx context.Context, matcher Matcher, zipPath string, body []byte, received time.Time) ([]realtime.Vehicle, Stats, error) {
+	positions, stats, err := prepareSnapshot(ctx, body, received, func(reports []realtime.VehicleReport) ([]realtime.Vehicle, error) {
+		return matcher.Prepare(ctx, zipPath, reports, received)
+	})
+	for _, v := range positions {
+		if v.TripID != "" {
+			stats.Matched++
+		}
+	}
+	return positions, stats, err
+}
+
+// The same clock reading validates and matches the list.
+func prepareSnapshot(ctx context.Context, body []byte, received time.Time, match func([]realtime.VehicleReport) ([]realtime.Vehicle, error)) ([]realtime.Vehicle, Stats, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, Stats{}, err
 	}
@@ -53,17 +97,12 @@ func PrepareSnapshot(ctx context.Context, matcher Matcher, zipPath string, body 
 		}
 		return []realtime.Vehicle{}, stats, nil
 	}
-	positions, err := matcher.Prepare(ctx, zipPath, reports, received)
+	positions, err := match(reports)
 	if err != nil {
 		return nil, stats, err
 	}
 	if len(positions) != stats.Valid {
 		return nil, stats, ErrInvalidSnapshot
-	}
-	for _, v := range positions {
-		if v.TripID != "" {
-			stats.Matched++
-		}
 	}
 	return positions, stats, nil
 }

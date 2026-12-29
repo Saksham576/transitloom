@@ -525,6 +525,7 @@ type tripCandidate struct {
 	trip              *trip
 	day, clock, index int
 	distance          float64
+	cost              float64 // Set for private fleet alternatives only.
 }
 
 func (c tripCandidate) stop() stopTime { return c.trip.stops[c.index] }
@@ -562,7 +563,7 @@ func (s *batchMatcher) scanTrips(v *Vehicle, routes []string, reported *trip, al
 			}
 			indexes, dist := s.closestStops(t.stops, v, maxSnapMeters)
 			for _, idx := range indexes {
-				visit(tripCandidate{t, day, clock, idx, dist})
+				visit(tripCandidate{trip: t, day: day, clock: clock, index: idx, distance: dist})
 				if !allVisits {
 					break
 				}

@@ -4,10 +4,11 @@ import { Scan } from 'lucide-react'
 import { t } from '../i18n'
 import { basemap, reducedMotion, useBasemap } from '../mapSetup'
 import type { AdminVehicle } from './adminApi'
-import { fleetPoints } from './fleet'
+import { fleetPoints, matchLabel, type MatchStatus } from './fleet'
 
 type FleetMapProps = {
   vehicles: AdminVehicle[]
+  statuses: MatchStatus[]
   selectedId: string | null
   onSelect: (id: string) => void
   onUnavailable: () => void
@@ -15,6 +16,7 @@ type FleetMapProps = {
 
 const SOURCE = 'fleet'
 const CLUSTER_ZOOM = 15
+const COLORS: Record<MatchStatus, string> = { matched: '#08785a', uncertain: '#7446c4', unmatched: '#be5700', offDuty: '#5d6675' }
 const duration = () => reducedMotion() ? 0 : 350
 
 function fit(map: MapLibreMap, vehicles: AdminVehicle[], animate: boolean) {
@@ -51,12 +53,13 @@ function addLayers(map: MapLibreMap) {
     id: 'fleet-vehicles', type: 'circle', source: SOURCE, filter: ['!', ['has', 'point_count']],
     paint: {
       'circle-radius': 8, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2,
-      'circle-color': ['case', ['get', 'matched'], '#08785a', '#be5700'],
+      'circle-color': ['match', ['get', 'status'],
+        'matched', COLORS.matched, 'uncertain', COLORS.uncertain, 'offDuty', COLORS.offDuty, COLORS.unmatched],
     },
   })
 }
 
-function FleetMap({ vehicles, selectedId, onSelect, onUnavailable }: FleetMapProps) {
+function FleetMap({ vehicles, statuses, selectedId, onSelect, onUnavailable }: FleetMapProps) {
   const container = useRef<HTMLDivElement>(null)
   const map = useRef<MapLibreMap | null>(null)
   const [ready, setReady] = useState(false)
@@ -150,7 +153,7 @@ function FleetMap({ vehicles, selectedId, onSelect, onUnavailable }: FleetMapPro
         <Scan size={16} aria-hidden="true" />{t('Show all')}
       </button> : <span className="fleet-loading" role="status">{t('Loading the map…')}</span>}
       <div className="fleet-legend">
-        <span>{t('Matched')}</span><span>{t('Unmatched')}</span>
+        {statuses.map(status => <span key={status}><i style={{ background: COLORS[status] }} />{matchLabel(status)}</span>)}
       </div>
     </div>
   )

@@ -69,7 +69,7 @@ export type AdminServiceAlert = {
   endsAt: string | null
 }
 export type VehicleSourceReport = {
-  stats: { total: number; valid: number; stale: number; future: number; matched: number }
+  stats: { total: number; valid: number; stale: number; future: number; matched: number; uncertain: number; unmatched: number; offDuty: number }
   hasSchedule: boolean
 }
 export type VehicleSourceStatus = VehicleSourceReport & {
@@ -84,7 +84,15 @@ type VehicleSourceSettings = { enabled: boolean; url: string; authKind: 'none' |
 export type VehicleSourceDraft = VehicleSourceSettings & { revision?: string; secret?: string }
 export type SavedVehicleSource = VehicleSourceSettings & { configured: true; revision: string; hasSecret: boolean; sourceStatus?: VehicleSourceStatus }
 type FleetSource = { source: 'gps'; sourceStatus?: never } | { source: 'agencyApi'; sourceStatus: VehicleSourceStatus }
-export type AdminRealtimeState = FleetSource & { activeVehicles: number; matchedVehicles: number; hasVehicleKey: boolean; alerts: AdminServiceAlert[] }
+export type AdminRealtimeState = FleetSource & {
+  activeVehicles: number
+  matchedVehicles: number
+  uncertainVehicles?: number
+  unmatchedVehicles?: number
+  offDutyVehicles?: number
+  hasVehicleKey: boolean
+  alerts: AdminServiceAlert[]
+}
 export type AdminVehicle = {
   id: string
   latitude: number
@@ -98,6 +106,10 @@ export type AdminVehicle = {
   stopId: string | null
   stopName: string | null
   delaySeconds: number | null
+  // Absent for GPS vehicles.
+  matchStatus?: string
+  matchMethod?: string
+  matchReason?: string
 }
 export type AdminFleetSnapshot = FleetSource & { asOf: string; vehicles: AdminVehicle[] }
 export type NewServiceAlert = { title: string; description: string; effect: string; routeId: string | null; stopId: string | null; endsAt: string | null }

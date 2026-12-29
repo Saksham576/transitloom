@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { BusFront, ChevronDown, ChevronLeft, ChevronRight, List, Map as MapIcon, RefreshCw } from 'lucide-react'
 import { locale, t } from '../i18n'
-import type { AdminVehicle } from './adminApi'
-import { FLEET_PAGE_SIZE, filterVehicles, positionAgeMs, vehiclePage, type TripMatch } from './fleet'
+import type { AdminFleetSnapshot, AdminVehicle } from './adminApi'
+import {
+  FLEET_PAGE_SIZE, filterVehicles, matchBasis, matchExplanation, matchLabel, matchStatusOf, matchStatuses, positionAgeMs, vehiclePage,
+  type MatchStatus, type TripMatch,
+} from './fleet'
 import { RecordSearch } from './TransitBrowser'
 
 const screenQuery = '(max-width: 860px)'
@@ -32,11 +35,20 @@ function age(ms: number) {
   return ms < 60_000 ? t('{n} sec ago', { n: Math.floor(ms / 1000) }) : t('{n} min ago', { n: Math.floor(ms / 60_000) })
 }
 
+const badges: Record<MatchStatus, string> = { matched: 'badge badge-ok', uncertain: 'badge badge-edit', unmatched: 'badge badge-warning', offDuty: 'badge' }
+
 export function VehicleDetails({ vehicle: v }: { vehicle: AdminVehicle }) {
+  const status = matchStatusOf(v)
+  const explanation = matchExplanation(v.matchReason)
   return (
     <dl className="fleet-details" aria-label={t('Vehicle details')}>
       <div><dt>{t('Line')}</dt><dd>{v.routeLabel ?? v.routeId ?? t('Unknown')}</dd></div>
-      <div><dt>{t('Trip ID')}</dt><dd>{v.tripId ?? t('No trip match')}</dd></div>
+      <div><dt>{t('Trip ID')}</dt><dd>{v.tripId ?? (status === 'unmatched' ? t('No trip match') : '—')}</dd></div>
+      {v.matchStatus && <>
+        <div><dt>{t('Trip match')}</dt><dd>{matchLabel(status)}</dd></div>
+        <div><dt>{t('Match basis')}</dt><dd>{matchBasis(v.matchMethod)}</dd></div>
+      </>}
+      {explanation && <div className="fleet-reason"><dt>{t('Reason')}</dt><dd>{explanation}</dd></div>}
       <div><dt>{t('Nearby stop')}</dt><dd>{v.stopName ?? v.stopId ?? t('Unknown')}</dd></div>
       <div><dt>{t('Estimated schedule deviation')}</dt><dd>{delay(v.delaySeconds)}</dd></div>
       <div><dt>{t('Position time')}</dt><dd><time dateTime={v.recordedAt}>{new Date(v.recordedAt).toLocaleTimeString(locale())}</time></dd></div>
@@ -47,13 +59,13 @@ export function VehicleDetails({ vehicle: v }: { vehicle: AdminVehicle }) {
   )
 }
 
-type Props = { vehicles: AdminVehicle[]; asOf: string; elapsedMs: number }
+type Props = { source: AdminFleetSnapshot['source']; vehicles: AdminVehicle[]; asOf: string; elapsedMs: number }
 
 function revealSelection(row: HTMLLIElement | null) {
   row?.scrollIntoView({ block: 'nearest' })
 }
 
-export function FleetTracker({ vehicles, asOf, elapsedMs }: Props) {
+export function FleetTracker({ source, vehicles, asOf, elapsedMs }: Props) {
   const [query, setQuery] = useState('')
   const [route, setRoute] = useState('')
   const [match, setMatch] = useState<TripMatch>('all')
@@ -71,6 +83,7 @@ export function FleetTracker({ vehicles, asOf, elapsedMs }: Props) {
     listButton.current?.focus({ preventScroll: true })
   }, [])
 
+  const statuses = matchStatuses(source)
   const lines = new Map<string, string>()
   const byLine = new Intl.Collator(locale(), { numeric: true })
   for (const vehicle of vehicles) {
@@ -130,10 +143,10 @@ export function FleetTracker({ vehicles, asOf, elapsedMs }: Props) {
           </select>
         </label>
         <div className="segments" role="group" aria-label={t('Trip match')}>
-          {(['all', 'matched', 'unmatched'] as const).map(status =>
+          {(['all', ...statuses] as const).map(status =>
             <button type="button" key={status} className={match === status ? 'segment selected' : 'segment'}
               aria-pressed={match === status} onClick={() => filter(query, route, status)}>
-              {status === 'all' ? t('All') : status === 'matched' ? t('Matched') : t('Unmatched')}
+              {status === 'all' ? t('All') : matchLabel(status)}
             </button>)}
         </div>
       </div>
@@ -161,13 +174,14 @@ export function FleetTracker({ vehicles, asOf, elapsedMs }: Props) {
           <ul className="record-rows fleet-rows" key={current}>
             {visible.map(v => {
               const expanded = selected === v.id
+              const status = matchStatusOf(v)
               return (
                 <li key={v.id} ref={expanded && showList ? revealSelection : undefined}>
                   <button type="button" className="record-option fleet-row" aria-expanded={expanded}
                     onClick={() => { setPage(current); setSelected(expanded ? null : v.id) }}>
                     <strong>{v.id}</strong>
                     <span className="fleet-line">{v.routeId ? t('Line {line}', { line: v.routeLabel ?? v.routeId }) : '—'}</span>
-                    <span className={v.tripId ? 'badge badge-ok' : 'badge badge-warning'}>{v.tripId ? t('Matched') : t('Unmatched')}</span>
+                    <span className={badges[status]}>{matchLabel(status)}</span>
                     <span className="fleet-speed">{speed(v.speedKmh)}</span>
                     <time className="muted" dateTime={v.recordedAt}>{age(positionAgeMs(v.recordedAt, asOf, elapsedMs))}</time>
                     <ChevronDown size={16} aria-hidden="true" />
@@ -185,7 +199,7 @@ export function FleetTracker({ vehicles, asOf, elapsedMs }: Props) {
         </div>
         {!failed && (showMap || FleetMap) && results.length > 0 && <div className="fleet-map-pane" hidden={!showMap}>
           {FleetMap
-            ? <FleetMap vehicles={results} selectedId={chosen?.id ?? null} onSelect={setSelected} onUnavailable={unavailable} />
+            ? <FleetMap vehicles={results} statuses={statuses} selectedId={chosen?.id ?? null} onSelect={setSelected} onUnavailable={unavailable} />
             : <p className="record-empty" role="status">{t('Loading the map…')}</p>}
           {compact && chosen && <>
             <strong className="fleet-map-id">{chosen.id}</strong>

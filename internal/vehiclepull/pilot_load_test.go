@@ -42,7 +42,10 @@ func must(t *testing.T, err error) {
 }
 
 // 100 routes, 20 departures three minutes apart per route. Each bus has a distinct assignment.
-func timetable(t *testing.T, at time.Time) schedulePath {
+func timetable(t *testing.T, at time.Time) schedulePath { return timetableEvery(t, at, 180) }
+
+// Every leg takes three minutes, whatever the headway in seconds.
+func timetableEvery(t *testing.T, at time.Time, headway int) schedulePath {
 	day := at.UTC().Add(-time.Hour).Truncate(24 * time.Hour)
 	base := int(at.Sub(day) / time.Second)
 	var routes, stops, trips, times strings.Builder
@@ -59,7 +62,7 @@ func timetable(t *testing.T, at time.Time) schedulePath {
 			id := line*20 + slot
 			fmt.Fprintf(&trips, "R%d,W,T%d,0\n", line, id)
 			for k := range 21 {
-				sec := base + 180*(k-slot)
+				sec := base + 180*k - headway*slot
 				clock := fmt.Sprintf("%02d:%02d:%02d", sec/3600, sec/60%60, sec%60)
 				fmt.Fprintf(&times, "T%d,%s,%s,%d-%d,%d\n", id, clock, clock, line, k, k+1)
 			}

@@ -36,7 +36,7 @@ func (r *Runner) Snapshot(feedID, revision string) (Snapshot, bool) {
 		return Snapshot{}, false
 	}
 	out := Snapshot{AsOf: time.Now(), Status: j.status}
-	positions := j.positions
+	positions := j.list.positions
 	r.mu.Unlock()
 
 	// Each successful poll replaces the entire slice. Readers can filter the old one without the lock.
@@ -61,14 +61,14 @@ func copyValue[T any](p *T) *T {
 	return &v
 }
 
-// Keep newer measurements only for IDs present in the latest complete response.
+// Keep the decision about an equal or newer measurement, but only for IDs present in the latest complete response.
 func mergePositions(previous, next []realtime.Vehicle, at time.Time) []realtime.Vehicle {
 	slices.SortFunc(next, func(a, b realtime.Vehicle) int { return strings.Compare(a.ID, b.ID) })
 	for i, v := range next {
 		for len(previous) > 0 && previous[0].ID < v.ID {
 			previous = previous[1:]
 		}
-		if len(previous) > 0 && previous[0].ID == v.ID && previous[0].Timestamp.After(v.Timestamp) {
+		if len(previous) > 0 && previous[0].ID == v.ID && !previous[0].Timestamp.Before(v.Timestamp) {
 			next[i] = previous[0]
 		}
 	}

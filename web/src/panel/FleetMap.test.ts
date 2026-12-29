@@ -7,7 +7,7 @@ it('places points in longitude, latitude order and keeps vehicles sharing a stop
   const { features } = fleetPoints([position, { ...position, id: 'b', tripId: null }])
   expect(features[0].geometry.coordinates).toEqual([27.1287, 38.4189])
   expect(features.map(point => point.properties.id)).toEqual(['a', 'b'])
-  expect(features.map(point => point.properties.matched)).toEqual([true, false])
+  expect(features.map(point => point.properties.status)).toEqual(['matched', 'unmatched'])
 })
 
 it('clears all points for an empty result', () => {

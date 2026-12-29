@@ -1,5 +1,6 @@
 import { locale, t } from '../i18n'
 import type { VehicleSourceReport, VehicleSourceStatus } from './adminApi'
+import { matchLabel, matchStatuses } from './fleet'
 import { connectionLabel, sourceProblem } from './vehicleSource'
 
 function FetchTime({ value }: { value: string | null }) {
@@ -23,8 +24,11 @@ export function TestReport({ report }: { report: VehicleSourceReport }) {
     <dl>
       <div><dt>{t('Received')}</dt><dd>{report.stats.total}</dd></div>
       <div><dt>{t('Usable')}</dt><dd>{report.stats.valid}</dd></div>
-      <div><dt>{t('Matched')}</dt><dd>{report.stats.matched}</dd></div>
     </dl>
+    <dl className="source-decisions">
+      {matchStatuses('agencyApi').map(status => <div key={status}><dt>{matchLabel(status)}</dt><dd>{report.stats[status]}</dd></div>)}
+    </dl>
+    <p>{t('This is a first measurement. Vehicles that send no trip ID may stay uncertain.')}</p>
     {report.hasSchedule && <p>{t('Published schedule available.')}</p>}
     <ReportNotes report={report} />
   </div>

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { AdminApi, AdminError, UnauthorizedError, type AdminFleetSnapshot } from './adminApi'
-import { filterVehicles, isActive, positionAgeMs } from './fleet'
+import { countMatches, filterVehicles, fleetPoints, isActive, matchExplanation, matchStatusOf, matchStatuses, positionAgeMs } from './fleet'
 import { watchFleet } from './useFleet'
 
 it('expires a report only after five minutes of server age plus elapsed time', () => {
@@ -22,6 +22,27 @@ it('combines vehicle ID, published route ID and trip match filters', () => {
   expect(filterVehicles(vehicles, '', '', 'matched')).toEqual([vehicles[1]])
   expect(filterVehicles(vehicles, '-1', '', 'all')).toEqual([vehicles[0], vehicles[3]])
   expect(filterVehicles(vehicles, '', '', 'unmatched')).toHaveLength(3)
+})
+
+it('puts every vehicle in one group, on the map as in the list', () => {
+  const at = { latitude: 38, longitude: 27, routeId: null, tripId: null }
+  const vehicles = [
+    { ...at, id: 'a', tripId: 'T1', matchStatus: 'matched' }, { ...at, id: 'b', matchStatus: 'uncertain' },
+    { ...at, id: 'c', matchStatus: 'unmatched' }, { ...at, id: 'd', matchStatus: 'offDuty' },
+    { ...at, id: 'e', tripId: 'T1', matchStatus: 'added later' }, { ...at, id: 'f', tripId: 'T1' }, { ...at, id: 'g' },
+  ]
+  expect(vehicles.map(matchStatusOf)).toEqual(['matched', 'uncertain', 'unmatched', 'offDuty', 'uncertain', 'matched', 'unmatched'])
+  const counts = countMatches(vehicles)
+  expect(counts).toEqual({ matched: 2, uncertain: 2, unmatched: 2, offDuty: 1 })
+  for (const status of matchStatuses('agencyApi')) {
+    const results = filterVehicles(vehicles, '', '', status)
+    const listIds = results.map(v => v.id)
+    const mapIds = fleetPoints(results).features.map(point => point.properties.id)
+    expect(mapIds).toEqual(listIds)
+    expect(listIds).toHaveLength(counts[status])
+  }
+  expect(matchStatuses('gps')).toEqual(['matched', 'unmatched'])
+  expect(matchExplanation('added later')).toBeNull()
 })
 
 afterEach(() => {

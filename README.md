@@ -352,7 +352,7 @@ This rebuilds the exact earlier data with the same checks as any publish. Schedu
 
 In **Live data**, choose **Show fleet** to see positions from the last five minutes. The fleet summary, list and map use the agency vehicle API when enabled and the GPS bridge otherwise. The list and map refresh every 15 seconds while visible. They exclude vehicles from external GTFS-RT sources. **Position time** is the report timestamp, while **Panel refreshed at** shows when the panel last received data from the server.
 
-Search by vehicle ID or filter by line and trip match. Select a vehicle in either view to see its nearby stop and estimated deviation from the timetable. The map covers every page of results. Select a numbered cluster to zoom in or **Show all** to reset the view. On smaller screens, switch between **List** and **Map**. If the map cannot load, the list remains available.
+Search by vehicle ID or filter by line and trip match. Select a vehicle in either view to see its nearby stop and estimated deviation from the timetable. For agency API vehicles, the details also explain the [trip decision](#trip-decisions). The map covers every page of results. Select a numbered cluster to zoom in or **Show all** to reset the view. On smaller screens, switch between **List** and **Map**. If the map cannot load, the list remains available.
 
 The **Live data** tab also manages three sources for passengers. These work independently of the panel's fleet selection.
 
@@ -374,7 +374,7 @@ For programmatic access, use a signed-in panel session and the following endpoin
 | Method and path | Behavior |
 |---|---|
 | `GET /vehicle-source` | Returns `{"configured":false}` or the settings, `hasSecret`, `revision` and an `ETag`. An enabled source includes `sourceStatus`. |
-| `POST /vehicle-source/test` | Fetches and matches a draft once. Returns `hasSchedule` and `stats` with total, valid, stale, future and matched counts. Leaves the configuration, polling schedule and fleet unchanged. |
+| `POST /vehicle-source/test` | Fetches and matches a draft once. Returns `hasSchedule` and `stats` with total, valid, stale, future, matched, uncertain, unmatched and off-duty counts. It judges a first measurement, so vehicles without a trip ID may stay uncertain. Leaves the configuration, polling schedule and fleet unchanged. |
 | `PUT /vehicle-source` | Saves the settings and updates polling immediately. Set `enabled` to false to switch the panel back to GPS while keeping the configuration. |
 | `DELETE /vehicle-source` | Send the saved `ETag` as `If-Match` to stop polling and remove the settings and credential. |
 
@@ -386,9 +386,9 @@ For example, test this JSON with the agency's address before sending it to the s
 
 Include `revision` from the last read when updating or testing an existing configuration. For authenticated sources, provide `secret` on creation or replacement. Omit it to reuse a saved credential for the same URL and authentication method. Responses exclude credentials. History records the action and feed without the URL or credential. A revision conflict returns HTTP 409. Provider failures during a test return HTTP 422 with an `errorCode`, even if the provider rejected the credentials. HTTP 401 indicates a missing or expired panel session.
 
-`GET /vehicles` and `GET /service-alerts` both report `source` as `gps` or `agencyApi`. For `agencyApi`, `sourceStatus` includes the revision, state (`waiting`, `live` or `error`), attempt and success times, next attempt, error code and matching report. The list starts empty and stays on the agency API during an outage. Private positions never enter public GTFS-RT feeds or affect their live indicator.
+`GET /vehicles` and `GET /service-alerts` both report `source` as `gps` or `agencyApi`. For `agencyApi`, `sourceStatus` includes the revision, state (`waiting`, `live` or `error`), attempt and success times, next attempt, error code and matching report. Its vehicles carry `matchStatus`, `matchMethod` and, without a trip, `matchReason`. The summary adds `uncertainVehicles`, `unmatchedVehicles` and `offDutyVehicles`. GPS answers omit these fields. The list starts empty and stays on the agency API during an outage. Private positions never enter public GTFS-RT feeds or affect their live indicator.
 
-### Agency API polling and credentials
+### Agency API polling
 
 Only `transitloom serve` polls enabled sources. Run a single serving process per installation.
 
@@ -407,9 +407,26 @@ Each vehicle needs a unique `id`, WGS84 `latitude` and `longitude`, and an RFC 3
 }
 ```
 
-The snapshot decoder accepts `inService`, `outOfService` and `unknown`. Omission means `unknown`. The new private fleet matcher retains the position and withholds the trip for an invalid status or an explicit `outOfService`, even when a trip ID is present. It checks reported trips against the line, local service day, trip window and distance to a stop. A plausible code alone cannot prove the actual dispatch assignment.
+`serviceStatus` accepts `inService`, `outOfService` and `unknown`. Omission means `unknown`.
 
-This matching policy is currently available through `Store.PrepareFleet` for testing. Live polling and connection tests still use the original matcher. The GPS push endpoint does not use `serviceStatus`.
+### Trip decisions
+
+Every vehicle from the agency API gets one of four statuses. The trip, stop and delay stay empty unless the status is `matched`.
+
+| Status | Meaning |
+|---|---|
+| `matched` | One trip fits. `matchMethod` says why: `reported` (the agency's trip ID passed the checks), `continuity` (the vehicle still follows a trip the agency reported) or `inferred` (estimated from the timetable). |
+| `uncertain` | Several trips fit, or the agency's trip ID, line or status contradicts the timetable or the previous trip. |
+| `unmatched` | No trip fits the position and time, or there is no published schedule. |
+| `offDuty` | The agency reported `outOfService`, even if it also sent a trip ID. |
+
+A reported trip ID must fit the line, local service day, trip window and distance to a stop. Without one, the server names a trip only if it fits at least two minutes better than any other. It then follows that trip while measurements arrive no more than two minutes apart. A new publication, changed settings or a server restart starts over.
+
+Send `tripId` whenever possible. From positions alone, a bus running a whole headway late looks exactly like the next bus on time, and an off-duty bus on the route looks like one in service. The server estimates the wrong trip in both cases. It marks these as `inferred`, never as confirmed. A plausible but wrong `tripId` cannot be detected either.
+
+The GPS push endpoint keeps its own matching and does not use `serviceStatus`.
+
+### Agency API credentials
 
 Use a public HTTPS endpoint on port 443 with no user information, query or fragment. Keep credentials out of the path. The available modes are `none`, `bearer` (`Authorization: Bearer …`) and `apiKey` (`X-API-Key`). A token must contain 1–8,192 printable ASCII characters without spaces. Changing the exact URL or authentication method requires a new credential for authenticated access. Switching to `none` removes the stored credential.
 
@@ -512,7 +529,7 @@ To run the optional vehicle API pilot, use the same test database. It creates a 
 TRANSITLOOM_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5434/postgres go test -tags pilot -count=1 -v -run '^TestPilot' ./internal/vehiclepull
 ```
 
-The load test runs 30 paired pulls per case with the wait between pulls removed. It times local HTTP responses for five concurrent panel readers after each pull. The disconnect test runs on real timers for about 45 seconds. The longer outage and 30-minute freshness tests use a virtual clock. Read the accuracy counts in the verbose output before choosing a feed. A passing run checks the test setup and baseline behavior. Deliberately delayed buses, incorrect trip IDs and off-duty vehicles can still produce incorrect matches.
+The load test runs 30 paired pulls per case with the wait between pulls removed. It times local HTTP responses for five concurrent panel readers after each pull. The disconnect test runs on real timers for about 45 seconds. The longer outage and 30-minute freshness tests use a virtual clock. Read the accuracy counts in the verbose output before choosing a feed. `TestPilotFleetComparison` replays the same journeys through the GPS matcher and the agency API matcher. `TestPilotFleetSweep` repeats them for other headways and delays. Buses close to a whole headway late, undeclared off-duty vehicles and plausible but wrong trip IDs still produce incorrect matches.
 
 The web app's tests, lint and build:
 

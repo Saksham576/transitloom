@@ -4,7 +4,9 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -445,12 +447,24 @@ func (agencyFetcher) Fetch(context.Context, feeds.VehicleSource) ([]byte, error)
 	at := time.Now().UTC().Format(time.RFC3339)
 	return []byte(`{"vehicles":[
 		{"id":"shared","latitude":38.4189,"longitude":27.1287,"tripId":"T1","recordedAt":"` + at + `"},
-		{"id":"private-only","latitude":0,"longitude":0,"recordedAt":"` + at + `"}
+		{"id":"private-far","latitude":0,"longitude":0,"recordedAt":"` + at + `"},
+		{"id":"private-off","latitude":38.4189,"longitude":27.1287,"tripId":"T1","serviceStatus":"outOfService","recordedAt":"` + at + `"},
+		{"id":"private-unsure","latitude":38.4189,"longitude":27.1287,"tripId":"gone","recordedAt":"` + at + `"}
 	]}`), nil
 }
 
 func TestPanelOnlyVehiclesNeverPublished(t *testing.T) {
 	f := newFixture(t)
+	// The runner reads the real clock, so T1 leaves now.
+	zone, err := time.LoadLocation("Europe/Istanbul")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := time.Now().In(zone)
+	files := maps.Clone(sampleGTFS)
+	files["stop_times.txt"] = fmt.Sprintf("trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT1,%[1]s,%[1]s,S1,1\nT1,%02[2]d:%02[3]d:00,%02[2]d:%02[3]d:00,S2,2\n",
+		local.Format("15:04:05"), local.Hour()+1, local.Minute())
+	writeZip(t, f.busZip, files)
 	pool := dbtest.New(t, feeds.Migrations(), editing.Migrations())
 	cfg := config.Config{DataDir: t.TempDir()}
 	m := feeds.New(pool, cfg)
@@ -501,7 +515,11 @@ func TestPanelOnlyVehiclesNeverPublished(t *testing.T) {
 				Latitude   float64
 			}
 		}
-		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &panel) != nil || panel.Source != "agencyApi" || len(panel.Vehicles) != 2 || panel.Vehicles[0].ID != "private-only" || panel.Vehicles[1].ID != "shared" || panel.Vehicles[1].Latitude != 38.4189 || panel.Vehicles[1].TripID != "T1" {
+		snap, _ := runner.Snapshot(bus.ID, source.Revision)
+		if st := snap.Status.Stats; st.Matched != 1 || st.Uncertain != 1 || st.Unmatched != 1 || st.OffDuty != 1 {
+			t.Fatalf("the private fleet must hold every decision: %+v", st)
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &panel) != nil || panel.Source != "agencyApi" || len(panel.Vehicles) != 4 || panel.Vehicles[0].ID != "private-far" || panel.Vehicles[3].ID != "shared" || panel.Vehicles[3].Latitude != 38.4189 || panel.Vehicles[3].TripID != "T1" {
 			t.Fatalf("wrong panel fleet: %s", rec.Body)
 		}
 		for _, external := range []bool{false, true} {
@@ -513,7 +531,7 @@ func TestPanelOnlyVehiclesNeverPublished(t *testing.T) {
 				resp := f.do("GET", "/feeds/"+bus.ID+"/gtfs-rt"+suffix, "harita.test", nil, "")
 				data := resp.Body.String()
 				positions := suffix != "/trip-updates"
-				if resp.Code != 200 || strings.Contains(data, "private-only") || strings.Contains(data, "T1") ||
+				if resp.Code != 200 || strings.Contains(data, "private-") || strings.Contains(data, "T1") ||
 					strings.Contains(data, "tl-vp-shared") != (gps && positions) || strings.Contains(data, "tl-vp-upstream") != (external && positions) {
 					t.Fatalf("unexpected public %q, gps=%v upstream=%v: %q", suffix, gps, external, data)
 				}
@@ -529,8 +547,8 @@ func TestPreparedSnapshotStaysOutOfPublicFeeds(t *testing.T) {
 		{"id":"unmatched","latitude":0,"longitude":0,"recordedAt":"2026-11-25T06:12:00Z","speedKmh":0},
 		{"id":"expired","latitude":0,"longitude":0,"recordedAt":"2026-11-25T06:00:00Z"}
 	]}`)
-	got, stats, err := vehiclepull.PrepareSnapshot(t.Context(), f.vehicles, f.busZip, body, f.clock)
-	if err != nil || stats != (vehiclepull.Stats{Total: 3, Valid: 2, Stale: 1, Matched: 1}) || len(got) != 2 {
+	got, stats, err := vehiclepull.PrepareFleetSnapshot(t.Context(), f.vehicles, f.busZip, body, f.clock, nil)
+	if err != nil || stats != (vehiclepull.Stats{Total: 3, Valid: 2, Stale: 1, Matched: 1, Unmatched: 1}) || len(got) != 2 {
 		t.Fatalf("prepared %+v, stats %+v, err %v", got, stats, err)
 	}
 	if got[0].TripID != "T1" || got[0].DelaySeconds == nil || *got[0].DelaySeconds != 120 ||

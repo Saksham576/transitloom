@@ -97,7 +97,7 @@ func TestSnapshotDoesNotShareMeasurements(t *testing.T) {
 	r := NewRunner(nil, nil, nil, nil)
 	r.Apply(s)
 	bearing, speed, delay := float32(12), float32(23), 100
-	r.jobs[s.FeedID].positions = []realtime.Vehicle{{
+	r.jobs[s.FeedID].list.positions = []realtime.Vehicle{{
 		ID: "bus", Timestamp: time.Now(), Bearing: &bearing, SpeedMetersPerSecond: &speed, DelaySeconds: &delay,
 		StopUpdates: []realtime.StopTimeUpdate{{StopID: "A"}},
 	}}

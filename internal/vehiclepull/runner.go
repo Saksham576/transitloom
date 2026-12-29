@@ -27,11 +27,17 @@ type Fetcher interface {
 }
 
 type job struct {
-	source    feeds.VehicleSource
-	status    Status
-	positions []realtime.Vehicle
-	backoff   time.Duration
-	retryAt   time.Time
+	source  feeds.VehicleSource
+	status  Status
+	list    fleetList
+	backoff time.Duration
+	retryAt time.Time
+}
+
+// fleetList is a successful list with the schedule its trips come from.
+type fleetList struct {
+	positions    []realtime.Vehicle
+	schedulePath string
 }
 
 // Runner owns the private fleet for a single serving process.
@@ -205,36 +211,46 @@ func (r *Runner) Probe(ctx context.Context, s feeds.VehicleSource) (Report, erro
 	ctx = r.reserve(ctx, s.FeedID)
 	r.mu.Unlock()
 	defer r.release(s.FeedID)
-	_, report, err := r.collect(ctx, s)
+	_, report, err := r.collect(ctx, s, fleetList{})
 	if err != nil && ctx.Err() == nil {
 		return report, classify(err)
 	}
 	return report, err
 }
 
-func (r *Runner) collect(ctx context.Context, s feeds.VehicleSource) ([]realtime.Vehicle, Report, error) {
+// collect fetches, matches and merges one list. Decisions in last count only for the schedule they were made against.
+func (r *Runner) collect(ctx context.Context, s feeds.VehicleSource, last fleetList) (fleetList, Report, error) {
 	path, err := r.schedules.SchedulePath(ctx, s.FeedID)
 	if err != nil {
-		return nil, Report{}, &FetchError{Code: "scheduleUnavailable"}
+		return fleetList{}, Report{}, &FetchError{Code: "scheduleUnavailable"}
+	}
+	if last.schedulePath != path {
+		last = fleetList{}
 	}
 	report := Report{HasSchedule: path != ""}
 	body, err := r.client.Fetch(ctx, s)
 	if err != nil {
-		return nil, report, err
+		return fleetList{}, report, err
 	}
-	positions, stats, err := PrepareSnapshot(ctx, r.matcher, path, body, time.Now())
+	previous := make(map[string]realtime.Vehicle, len(last.positions))
+	for _, v := range last.positions {
+		previous[v.ID] = v
+	}
+	positions, stats, err := PrepareFleetSnapshot(ctx, r.matcher, path, body, time.Now(), previous)
 	report.Stats = stats
 	if err != nil {
-		return nil, report, err
+		return fleetList{}, report, err
 	}
 	current, err := r.schedules.SchedulePath(ctx, s.FeedID)
 	if err != nil {
-		return nil, report, &FetchError{Code: "scheduleUnavailable"}
+		return fleetList{}, report, &FetchError{Code: "scheduleUnavailable"}
 	}
 	if current != path {
-		return nil, report, &FetchError{Code: "scheduleChanged"}
+		return fleetList{}, report, &FetchError{Code: "scheduleChanged"}
 	}
-	return positions, report, nil
+	positions = mergePositions(last.positions, positions, time.Now())
+	report.Stats.CountDecisions(positions)
+	return fleetList{positions, path}, report, nil
 }
 
 // Check both before sending credentials and before accepting results, including after a cascade delete.
@@ -261,17 +277,14 @@ func (r *Runner) checkSource(ctx context.Context, j *job) error {
 func (r *Runner) poll(ctx context.Context, j *job) {
 	id := j.source.FeedID
 	defer r.release(id)
-	var positions []realtime.Vehicle
+	var list fleetList
 	var report Report
 	err := r.checkSource(ctx, j)
 	if err == nil {
-		positions, report, err = r.collect(ctx, j.source)
+		list, report, err = r.collect(ctx, j.source, j.list)
 	}
 	if err == nil {
 		err = r.checkSource(ctx, j)
-	}
-	if err == nil {
-		positions = mergePositions(j.positions, positions, time.Now())
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -280,7 +293,7 @@ func (r *Runner) poll(ctx context.Context, j *job) {
 	}
 	at := time.Now()
 	if err == nil {
-		j.positions = positions
+		j.list = list
 		j.status.LastSuccessAt = at
 		j.status.Report = report
 		j.status.ErrorCode = ""
