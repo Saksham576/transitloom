@@ -6,21 +6,6 @@
 
 Transitloom helps transit agencies check, edit and publish timetables and live updates on their own servers. Staff can start with a GTFS file, a URL or a blank page, preview journeys and share stable feed addresses with Google Maps, Moovit and other rider apps.
 
-## Inside the İzmir demo
-
-[Watch the 36-second panel tour](docs/community/demo.gif) · [Publication overview](docs/community/overview.png) · [Stop-time editor](docs/community/stop-times.png)
-
-<details>
-<summary>Play the tour here with English and Turkish captions</summary>
-
-![The demo flags out-of-order stop times on İZBAN trip 1793, previews a repair and publishes Metro and Tramvay while İZBAN stays blocked.](docs/community/demo.gif)
-
-</details>
-
-![İzmir demo dashboard showing two published agencies and two with timetable problems](docs/community/overview.png)
-
-These screenshots show a test installation using public data. A previewed repair can fix stop times, but the agency still needs a current calendar. The demo shows publication on the test server only.
-
 ## Contribute without coding
 
 Which route is hard to look up in your city? [Tell us in Discussions](https://github.com/austeralabs/transitloom/discussions/21). English and Turkish are both welcome.

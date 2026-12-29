@@ -8,14 +8,6 @@ Bir yolcu son otobüsün saatini aradığında, belediyenin elindeki güncel tar
 
 Panelden mevcut bir GTFS dosyasını yükleyebilir, bir veri adresi bağlayabilir veya sıfırdan tarife oluşturabilirsin. Transitloom yayından önce veriyi denetler ve örnek yolculukları sınar. Denetim başarısız olursa son çalışan sürüm yayında kalır. Kurum, tarife ve canlı veri için üretilen sabit adresleri yolcu uygulamalarına iletir. Her uygulama veriyi kendi sürecinde değerlendirir.
 
-## İzmir demosu
-
-[36 saniyelik Türkçe ve İngilizce açıklamalı tur](docs/community/demo.gif) · [Yayın durumu](docs/community/overview.png) · [Durak saatleri](docs/community/stop-times.png)
-
-![İZBAN örneğinde 1793 numaralı seferin hatalı durak saatleri kırmızıyla işaretlenmiş](docs/community/stop-times.png)
-
-Görüntüler açık verilerle çalışan bir deneme kurulumundan. İZBAN örneğinde durak saatleri düzeltilebiliyor fakat takvim süresi dolduğu için güncel tarife gerekiyor. Deneme sunucusunda yalnızca Metro ve Tramvay yayında.
-
 ## İlk katkını seç
 
 Türkçe yazabilirsin. İlk iki seçenek için bilgisayarına herhangi bir şey kurman gerekmiyor.
@@ -26,7 +18,7 @@ Türkçe yazabilirsin. İlk iki seçenek için bilgisayarına herhangi bir şey 
 | 15 dakika | [Kod gerektirmeyen bir görev seç](https://github.com/austeralabs/transitloom/issues?q=is%3Aissue+is%3Aopen+label%3A%22no+code%22). Bir çeviri veya rehber için önerini yorum olarak bırak. |
 | Kurulumdan sonra 30 dakika | [İlk kod katkını seç](https://github.com/austeralabs/transitloom/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22+-label%3A%22no+code%22). Görevdeki kontrol adımlarını uygula ve [katkı rehberini](CONTRIBUTING.md) izle. |
 
-Örneğin [İzmir](https://github.com/austeralabs/transitloom/issues/18), [Ankara](https://github.com/austeralabs/transitloom/issues/19) veya [Bursa](https://github.com/austeralabs/transitloom/issues/20) için bir kaynak bulduysan mevcut göreve yorum yaz. Bağlantının yanında hangi gün kontrol ettiğini ve hangi hatları kapsadığını belirt. Herkese açık alanlarda anahtar, kişisel bilgi, özel veri adresi veya ham araç konumu paylaşma.
+Örneğin [vapur tarifeleri](https://github.com/austeralabs/transitloom/issues/18), [Ankara](https://github.com/austeralabs/transitloom/issues/19) veya [Bursa](https://github.com/austeralabs/transitloom/issues/20) için bir kaynak bulduysan mevcut göreve yorum yaz. Bağlantının yanında hangi gün kontrol ettiğini ve hangi hatları kapsadığını belirt. Herkese açık alanlarda anahtar, kişisel bilgi, özel veri adresi veya ham araç konumu paylaşma.
 
 [Toplulukta kendini tanıt](https://github.com/austeralabs/transitloom/discussions/21) veya [bir fikir öner](https://github.com/austeralabs/transitloom/discussions/categories/ideas). [Davranış kuralları](CODE_OF_CONDUCT.md) tüm katılımcılar için geçerli. Güvenlik açıklarını [özel olarak bildir](SECURITY.md).
 
@@ -41,7 +33,7 @@ scripts/dev.sh
 ```
 
 1. [Yerel paneli](http://127.0.0.1:5173/panel.html) aç. İlk çalıştırmada oluşturulan yönetici bilgileri `.data/dev-credentials.txt` dosyasında saklanır. Bu dosyayı paylaşma.
-2. Demo şehrine bir kurum ekle ve bir tarife yükle. **Kontrol** bölümünde takvim ile durak saatlerini incele. İzmir verileri örnek ekranlara aittir ve kurulumla gelmez.
+2. Demo şehrine bir kurum ekle ve bir tarife yükle. **Kontrol** bölümünde takvim ile durak saatlerini incele.
 3. İşin bitince terminalde Ctrl+C ile sunucuyu ve web uygulamasını durdur. PostgreSQL'i de durdurmak için `docker compose down` çalıştır.
 
 ## Kurumlar için

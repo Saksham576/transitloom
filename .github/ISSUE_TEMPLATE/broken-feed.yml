@@ -11,7 +11,7 @@ body:
     id: agency
     attributes:
       label: City and agency
-      placeholder: e.g. İzmir — İZBAN
+      placeholder: e.g. Sample City — City Rail
     validations:
       required: true
 
