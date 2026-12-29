@@ -1,0 +1,30 @@
+name: Share a public timetable / Resmî tarife bildir
+description: Share a city or agency page, PDF or feed. Kurulum gerekmez.
+labels: ["city data"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search for your city first. If a thread already exists, add a comment there.
+        Public links only. Remove tokens and personal information.
+
+        Önce şehrini ara. Konu zaten açıksa yorum ekle. Yalnızca herkese açık, anahtarsız bağlantılar paylaş.
+  - type: input
+    id: agency
+    attributes:
+      label: City and agency / Şehir ve kurum
+      placeholder: İzmir — İZDENİZ
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Official page or timetable URL / Resmî sayfa veya tarife adresi
+      description: A public page is enough, even if you cannot find a download. İndirme bağlantısı bulamadıysan kurum sayfası yeterli.
+    validations:
+      required: true
+  - type: textarea
+    id: observations
+    attributes:
+      label: What did you find? / Ne buldun?
+      description: Include the date checked, lines, format or service dates if known. Biliyorsan kontrol tarihini, hatları, biçimi veya geçerlilik tarihlerini ekle.

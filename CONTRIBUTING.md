@@ -2,6 +2,26 @@
 
 Thank you for helping. Transitloom exists so that no city's buses are missing from the map: every contribution that helps an agency publish correct, current data makes transit easier to use for someone.
 
+## Your first contribution
+
+English and Turkish are welcome. [Türkçe başlangıç rehberi](README.tr.md). Please read the [code of conduct](CODE_OF_CONDUCT.md).
+
+**Without installing anything**
+
+1. [Search existing issues](https://github.com/austeralabs/transitloom/issues) for the city or phrase. If someone has started a thread, reply there.
+2. For a missing timetable, [share the public source](https://github.com/austeralabs/transitloom/issues/new?template=city-source.yml). A useful comment might say “I checked the ferry operator’s official page on 12 May. The weekday PDF lists the last boat at 22:10. I could not find a weekend timetable.” Include a link. If Transitloom actually rejected a file, use the [broken feed form](https://github.com/austeralabs/transitloom/issues/new?template=broken-feed.yml) instead.
+3. To improve wording, pick a [no code task](https://github.com/austeralabs/transitloom/issues?q=is%3Aopen+is%3Aissue+label%3A%22no+code%22). Quote the confusing text, say where you saw it and suggest a replacement. A comment is enough.
+
+Use public sources you can share. Remove secrets, personal details and private tracking data from links, examples and screenshots. If you cannot share a feed, describe its format or use invented rows.
+
+**With code**
+
+1. Choose an [open first issue](https://github.com/austeralabs/transitloom/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22+-label%3A%22no+code%22). Read the comments and leave a note about what you plan to try.
+2. Fork the repository, clone your fork and create a branch from an up-to-date `main`. For a small Go test, start with `go test ./internal/feeds`. For a web change, start with `npm --prefix web ci` and `npm --prefix web test`. Full-stack setup is below.
+3. Run the relevant checks, [sign off your commits](#licensing-your-contribution) and open a pull request against `austeralabs/transitloom:main`. Link the issue, describe the result and list the checks you ran. Mention anything you could not verify.
+
+Want to help again? Try a second city, check a proposed fix against your example, or share the result in [Show and tell](https://github.com/austeralabs/transitloom/discussions/categories/show-and-tell). See the [roadmap](ROADMAP.md) to suggest a priority.
+
 ## Where help is most useful
 
 - **Your city's data.** Every agency's GTFS has its own quirks. If Transitloom rejects, mangles or cannot edit a real feed, an issue with the feed (or a small sample of it) is valuable, and a fix is more so.
@@ -68,4 +88,4 @@ Do not open a public issue for a security problem. Report it privately through G
 
 ## Conduct
 
-Be kind and assume good intent. Agencies, riders and contributors come from many places and languages; write so that someone reading in their second language can follow you.
+Write so someone reading in their second language can follow you. The [code of conduct](CODE_OF_CONDUCT.md) includes private reporting options.
