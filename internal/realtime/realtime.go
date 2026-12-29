@@ -25,11 +25,19 @@ type Vehicle struct {
 	SpeedMetersPerSecond *float32
 	Timestamp            time.Time
 	RouteID              string
+	RouteLabel           string
 	TripID               string
 	CurrentStopSequence  int
 	CurrentStopID        string
+	CurrentStopName      string
 	DelaySeconds         *int
 	StopUpdates          []StopTimeUpdate
+
+	// Private fleet decisions never enter the public GPS feed.
+	MatchStatus string
+	MatchMethod string
+	MatchReason string
+	ServiceDay  int `json:"-"` // Local GTFS service date, yyyymmdd.
 }
 
 // StopTimeUpdate is the delay estimate for one upcoming stop of a trip.
@@ -41,12 +49,13 @@ type StopTimeUpdate struct {
 
 // VehicleReport is one position as an agency device pushes it.
 type VehicleReport struct {
-	ID         string     `json:"id"`
-	Latitude   float64    `json:"latitude"`
-	Longitude  float64    `json:"longitude"`
-	Line       string     `json:"line,omitempty"`
-	TripID     string     `json:"tripId,omitempty"`
-	Bearing    *float32   `json:"bearing,omitempty"`
-	SpeedKmh   *float32   `json:"speedKmh,omitempty"`
-	RecordedAt *time.Time `json:"recordedAt,omitempty"`
+	ID            string     `json:"id"`
+	Latitude      float64    `json:"latitude"`
+	Longitude     float64    `json:"longitude"`
+	Line          string     `json:"line,omitempty"`
+	TripID        string     `json:"tripId,omitempty"`
+	Bearing       *float32   `json:"bearing,omitempty"`
+	SpeedKmh      *float32   `json:"speedKmh,omitempty"`
+	RecordedAt    *time.Time `json:"recordedAt,omitempty"`
+	ServiceStatus string     `json:"-"` // Only the agency snapshot decoder supplies this.
 }

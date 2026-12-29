@@ -474,6 +474,7 @@ type serviceAlert struct {
 }
 
 type realtimeState struct {
+	fleetSource
 	ActiveVehicles  int            `json:"activeVehicles"`
 	MatchedVehicles int            `json:"matchedVehicles"`
 	HasVehicleKey   bool           `json:"hasVehicleKey"`
@@ -500,8 +501,22 @@ func (p *panel) listServiceAlerts(w http.ResponseWriter, r *http.Request, _ *aut
 		httpx.Internal(w, r, err)
 		return
 	}
-	active, matched := p.Vehicles.Counts(feed.ID)
-	out := realtimeState{ActiveVehicles: active, MatchedVehicles: matched, HasVehicleKey: hasKey, Alerts: []serviceAlert{}}
+	source, snap, err := p.panelFleet(ctx, feed.ID)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	out := realtimeState{fleetSource: source, HasVehicleKey: hasKey, Alerts: []serviceAlert{}}
+	if snap == nil {
+		out.ActiveVehicles, out.MatchedVehicles = p.Vehicles.Counts(feed.ID)
+	} else {
+		out.ActiveVehicles = len(snap.Vehicles)
+		for _, v := range snap.Vehicles {
+			if v.TripID != "" {
+				out.MatchedVehicles++
+			}
+		}
+	}
 	for _, a := range alerts {
 		out.Alerts = append(out.Alerts, serviceAlert{
 			ID: a.ID, Title: a.Title, Description: nonEmpty(a.Description), Effect: a.Effect,

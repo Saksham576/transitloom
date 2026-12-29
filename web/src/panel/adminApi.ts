@@ -68,7 +68,38 @@ export type AdminServiceAlert = {
   createdAt: string
   endsAt: string | null
 }
-export type AdminRealtimeState = { activeVehicles: number; matchedVehicles: number; hasVehicleKey: boolean; alerts: AdminServiceAlert[] }
+export type VehicleSourceReport = {
+  stats: { total: number; valid: number; stale: number; future: number; matched: number }
+  hasSchedule: boolean
+}
+export type VehicleSourceStatus = VehicleSourceReport & {
+  revision: string
+  state: 'waiting' | 'live' | 'error'
+  lastAttemptAt: string | null
+  lastSuccessAt: string | null
+  nextAttemptAt: string | null
+  errorCode: string | null
+}
+type VehicleSourceSettings = { enabled: boolean; url: string; authKind: 'none' | 'bearer' | 'apiKey'; intervalSeconds: 15 | 30 | 60 }
+export type VehicleSourceDraft = VehicleSourceSettings & { revision?: string; secret?: string }
+export type SavedVehicleSource = VehicleSourceSettings & { configured: true; revision: string; hasSecret: boolean; sourceStatus?: VehicleSourceStatus }
+type FleetSource = { source: 'gps'; sourceStatus?: never } | { source: 'agencyApi'; sourceStatus: VehicleSourceStatus }
+export type AdminRealtimeState = FleetSource & { activeVehicles: number; matchedVehicles: number; hasVehicleKey: boolean; alerts: AdminServiceAlert[] }
+export type AdminVehicle = {
+  id: string
+  latitude: number
+  longitude: number
+  recordedAt: string
+  bearing: number | null
+  speedKmh: number | null
+  routeId: string | null
+  routeLabel: string | null
+  tripId: string | null
+  stopId: string | null
+  stopName: string | null
+  delaySeconds: number | null
+}
+export type AdminFleetSnapshot = FleetSource & { asOf: string; vehicles: AdminVehicle[] }
 export type NewServiceAlert = { title: string; description: string; effect: string; routeId: string | null; stopId: string | null; endsAt: string | null }
 export type RoutingImpact = { sampledCorridors: number; lostCorridors: number; slowerCorridors: number; maxAddedMinutes: number }
 export type PublishResult = { status: string; error: string | null; feeds: string[]; excluded: string[]; rejected?: string[]; outsidePackage?: string[]; impact?: RoutingImpact | null }
@@ -107,10 +138,16 @@ export class UnauthorizedError extends Error {}
 export class AdminError extends Error {
   /** Stop sequences the server found wrong, when it can tell. */
   readonly sequences: string[]
+  readonly status?: number
+  readonly errorCode?: string
+  readonly report?: VehicleSourceReport
 
-  constructor(message: string, sequences: string[] = []) {
+  constructor(message: string, sequences: string[] = [], status?: number, errorCode?: string, report?: VehicleSourceReport) {
     super(message)
     this.sequences = sequences
+    this.status = status
+    this.errorCode = errorCode
+    this.report = report
   }
 }
 
@@ -160,12 +197,13 @@ export type AdminHealth = {
 }
 
 export class AdminApi {
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, headers: Record<string, string> = {}): Promise<T> {
     let response: Response
     try {
       response = await fetch(`/admin/v1${path}`, {
         method,
-        headers: body === undefined || body instanceof File ? {} : { 'Content-Type': 'application/json' },
+        signal,
+        headers: body === undefined || body instanceof File ? headers : { ...headers, 'Content-Type': 'application/json' },
         body: body === undefined || body instanceof File ? body : JSON.stringify(body),
       })
     } catch {
@@ -177,12 +215,14 @@ export class AdminApi {
       throw new UnauthorizedError(problem?.error && serverText(problem.error))
     }
     if (response.status === 204) return undefined as T
-    if (response.status === 502 || response.status === 503) throw new AdminError(t('Could not reach the server. Try again shortly.'))
+    if (response.status === 502 || response.status === 503) throw new AdminError(t('Could not reach the server. Try again shortly.'), [], response.status)
     if (response.ok) return (await response.json()) as T
 
     const problem = await response.json().catch(() => null)
-    if (response.status === 403 && problem?.error === 'license_required') throw new LicenseRequiredError(t('This feature needs a license.'))
-    throw new AdminError(problem?.error ? serverText(problem.error) : t('The action could not be completed. Try again.'), problem?.sequences ?? [])
+    if (response.status === 403 && problem?.error === 'license_required') throw new LicenseRequiredError(t('This feature needs a license.'), [], response.status)
+    const report = problem?.stats && typeof problem.hasSchedule === 'boolean'
+      ? { stats: problem.stats, hasSchedule: problem.hasSchedule } : undefined
+    throw new AdminError(problem?.error ? serverText(problem.error) : t('The action could not be completed. Try again.'), problem?.sequences ?? [], response.status, problem?.errorCode, report)
   }
 
   login = (email: string, password: string) => this.request<void>('POST', '/login', { email, password })
@@ -254,7 +294,16 @@ export class AdminApi {
   previewRepair = (id: string, kind: RepairKind) => this.request<RepairImpact>('GET', `/feeds/${id}/repairs/preview?kind=${kind}`)
   saveRepairs = (id: string, change: { removeBrokenTrips?: boolean; fixStopTimes?: boolean }) => this.request<void>('PUT', `/feeds/${id}/repairs`, change)
   saveRealtime = (id: string, url: string | null) => this.request<{ reachable: boolean; realtime: boolean }>('PUT', `/feeds/${id}/realtime`, { url })
-  serviceAlerts = (id: string) => this.request<AdminRealtimeState>('GET', `/feeds/${id}/service-alerts`)
+  serviceAlerts = (id: string, signal?: AbortSignal) => this.request<AdminRealtimeState>('GET', `/feeds/${id}/service-alerts`, undefined, signal)
+  vehicles = (id: string, signal: AbortSignal) => this.request<AdminFleetSnapshot>('GET', `/feeds/${id}/vehicles`, undefined, signal)
+  vehicleSource = (id: string, signal?: AbortSignal) =>
+    this.request<SavedVehicleSource | { configured: false }>('GET', `/feeds/${id}/vehicle-source`, undefined, signal)
+  testVehicleSource = (id: string, draft: VehicleSourceDraft, signal?: AbortSignal) =>
+    this.request<VehicleSourceReport>('POST', `/feeds/${id}/vehicle-source/test`, draft, signal)
+  saveVehicleSource = (id: string, draft: VehicleSourceDraft) =>
+    this.request<SavedVehicleSource>('PUT', `/feeds/${id}/vehicle-source`, draft)
+  deleteVehicleSource = (id: string, revision: string) =>
+    this.request<void>('DELETE', `/feeds/${id}/vehicle-source`, undefined, undefined, { 'If-Match': `"${revision}"` })
   addServiceAlert = (id: string, alert: NewServiceAlert) => this.request<{ id: string }>('POST', `/feeds/${id}/service-alerts`, alert)
   removeServiceAlert = (id: string, alertId: string) => this.request<void>('DELETE', `/feeds/${id}/service-alerts/${alertId}`)
   createVehicleKey = (id: string) => this.request<{ key: string }>('POST', `/feeds/${id}/vehicle-key`)

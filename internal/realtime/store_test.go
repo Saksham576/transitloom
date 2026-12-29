@@ -2,9 +2,17 @@ package realtime
 
 import (
 	"archive/zip"
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -19,7 +27,7 @@ var sampleGTFS = map[string]string{
 	"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT1,09:10:00,09:10:00,S1,1\nT1,09:20:00,09:20:00,S2,2\n",
 }
 
-func writeZip(t *testing.T, path string, files map[string]string) {
+func writeZip(t testing.TB, path string, files map[string]string) {
 	t.Helper()
 	f, err := os.Create(path)
 	if err != nil {
@@ -58,6 +66,85 @@ func report(id string, lat, lon float64) VehicleReport {
 	return VehicleReport{ID: id, Latitude: lat, Longitude: lon, Line: "M1"}
 }
 
+func TestPrepareDoesNotPublish(t *testing.T) {
+	s, now, path := newTestStore(t)
+	s.Upsert("feed", path, []VehicleReport{report("bus", 38.4350, 27.1686)})
+	before := s.Active("feed")
+	cached := s.schedules[path]
+	reports := []VehicleReport{report("bus", 38.4189, 27.1287), report("private", 0, 0)}
+	got, err := s.Prepare(t.Context(), path, reports, *now)
+	if err != nil || len(got) != 2 || got[0].TripID != "T1" || got[0].DelaySeconds == nil || *got[0].DelaySeconds != 120 || got[1].TripID != "" {
+		t.Fatalf("prepared %+v, err %v", got, err)
+	}
+	if !reflect.DeepEqual(s.Active("feed"), before) || len(s.feeds) != 1 || s.schedules[path] != cached {
+		t.Fatal("preparation changed a public feed or replaced its schedule")
+	}
+	if active, matched := s.Counts("feed"); active != 1 || matched != 1 {
+		t.Fatalf("public counts %d, %d", active, matched)
+	}
+}
+
+func TestFleetDecisionsStayPrivate(t *testing.T) {
+	s, now, path := newTestStore(t)
+	var gps VehicleReport
+	if err := json.Unmarshal([]byte(`{"id":"bus","line":"M1","tripId":"T1","latitude":38.4189,"longitude":27.1287,"serviceStatus":"outOfService"}`), &gps); err != nil {
+		t.Fatal(err)
+	}
+	if gps.ServiceStatus != "" {
+		t.Fatal("GPS accepted an agency-only field")
+	}
+	if _, matched := s.Upsert("feed", path, []VehicleReport{gps}); matched != 1 {
+		t.Fatal("lost the GPS assignment")
+	}
+	before := s.Active("feed")
+	off := gps
+	off.ServiceStatus = "outOfService"
+	old := gps
+	stale := now.Add(-StaleAfter - time.Second)
+	old.RecordedAt = &stale
+	in := report("next", 38.4189, 27.1287)
+	got, err := s.PrepareFleet(t.Context(), path, []VehicleReport{off, old, in}, *now, nil)
+	if err != nil || len(got) != 2 || got[0].MatchStatus != "offDuty" || got[0].TripID != "" || got[1].TripID != "T1" {
+		t.Fatalf("private batch: %+v, %v", got, err)
+	}
+	if !reflect.DeepEqual(s.Active("feed"), before) {
+		t.Fatal("private decisions changed published GPS positions")
+	}
+}
+
+func TestPrepareCancellation(t *testing.T) {
+	s, now, path := newTestStore(t)
+	reports := []VehicleReport{report("bus", 38.4189, 27.1287)}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.schedules[path] = &cachedSchedule{used: *now, load: func() (*schedule, error) {
+		cancel()
+		return nil, nil
+	}}
+	if got, err := s.Prepare(ctx, path, reports, *now); err != context.Canceled || got != nil || len(s.matching) != 0 {
+		t.Fatalf("canceled during load: %+v, %v, slots %d", got, err, len(s.matching))
+	}
+	for range cap(s.matching) {
+		s.matching <- struct{}{}
+	}
+	waiting, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Prepare(waiting, "", reports, *now)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != context.DeadlineExceeded {
+			t.Fatalf("did not wait for a matching slot: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		<-s.matching
+		t.Fatal("preparation blocked after cancellation")
+	}
+}
+
 func TestVehicleMatchesTripOnSchedule(t *testing.T) {
 	store, _, path := newTestStore(t)
 	speed := float32(36)
@@ -88,6 +175,36 @@ func TestVehicleMatchesTripOnSchedule(t *testing.T) {
 	}
 	if active, matched := store.Counts("feed"); active != 1 || matched != 1 {
 		t.Fatalf("counts %d %d", active, matched)
+	}
+}
+
+func TestSnapshotKeepsNamesFromEachPublishedSchedule(t *testing.T) {
+	store, _, path := newTestStore(t)
+	store.Upsert("feed", path, []VehicleReport{report("a", 38.4189, 27.1287)})
+
+	next := maps.Clone(sampleGTFS)
+	next["routes.txt"] = "route_id,route_short_name,route_long_name,route_type\nR1,,New Line,1\nR2,,,1\n"
+	next["stops.txt"] = strings.ReplaceAll(next["stops.txt"], "Konak", "New Stop")
+	newPath := filepath.Join(t.TempDir(), "next.zip")
+	writeZip(t, newPath, next)
+	store.Upsert("feed", newPath, []VehicleReport{
+		{ID: "c", Line: "R2", Latitude: 41, Longitude: 29},
+		{ID: "b", TripID: "T1", Latitude: 38.4189, Longitude: 27.1287},
+	})
+
+	asOf, positions := store.Snapshot("feed")
+	if !asOf.Equal(t0) || len(positions) != 3 {
+		t.Fatalf("snapshot at %v with %d vehicles", asOf, len(positions))
+	}
+	for i, want := range []struct{ id, label, stop string }{
+		{"a", "M1", "Konak"},
+		{"b", "New Line", "New Stop"},
+		{"c", "R2", ""},
+	} {
+		v := positions[i]
+		if v.ID != want.id || v.RouteLabel != want.label || v.CurrentStopName != want.stop {
+			t.Errorf("got %q, %q, %q, want %+v", v.ID, v.RouteLabel, v.CurrentStopName, want)
+		}
 	}
 }
 
@@ -201,5 +318,244 @@ func TestExplicitTripIDIsUsed(t *testing.T) {
 	}
 	if v := store.Active("feed")[0]; v.TripID != "T1" {
 		t.Fatalf("trip %q", v.TripID)
+	}
+}
+
+func TestExplicitTripAcrossMidnight(t *testing.T) {
+	// 00:12 on November 26 in Istanbul is 24:12 on the previous service day.
+	night := time.Date(2026, 11, 25, 21, 12, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, first, last, exceptions string
+		now                           time.Time
+		wantDelay                     bool
+	}{
+		{"overnight", "24:10:00", "24:20:00", "", night, true},
+		{"today cancelled", "24:10:00", "24:20:00", "W,20261126,2", night, true},
+		{"yesterday cancelled", "24:10:00", "24:20:00", "W,20261125,2", night, false},
+		{"daytime", "09:10:00", "09:20:00", "", t0, true},
+		{"untimed stop", "", "24:20:00", "", night, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := maps.Clone(sampleGTFS)
+			files["stop_times.txt"] = strings.NewReplacer("09:10:00", tc.first, "09:20:00", tc.last).Replace(files["stop_times.txt"])
+			files["calendar_dates.txt"] = "service_id,date,exception_type\n" + tc.exceptions + "\n"
+			path := filepath.Join(t.TempDir(), "gtfs.zip")
+			writeZip(t, path, files)
+			s := NewStore(func() time.Time { return tc.now })
+			for _, id := range []string{"T1", ""} {
+				r := report("bus", 38.4189, 27.1287)
+				r.TripID = id
+				if accepted, _ := s.Upsert("feed", path, []VehicleReport{r}); accepted != 1 {
+					t.Fatalf("explicit %q: report rejected", id)
+				}
+				v := s.Active("feed")[0]
+				prepared, err := s.Prepare(t.Context(), path, []VehicleReport{r}, tc.now)
+				if err != nil || !reflect.DeepEqual(prepared, []Vehicle{v}) {
+					t.Fatalf("explicit %q: prepared %+v, err %v, pushed %+v", id, prepared, err, v)
+				}
+				if !tc.wantDelay {
+					if (id != "" && v.TripID != id) || v.DelaySeconds != nil || len(v.StopUpdates) != 0 {
+						t.Errorf("explicit %q: unexpected match or estimate: %+v", id, v)
+					}
+					continue
+				}
+				if v.TripID != "T1" || v.DelaySeconds == nil || *v.DelaySeconds != 120 || len(v.StopUpdates) != 2 {
+					t.Errorf("explicit %q: want 120s delay, got %+v", id, v)
+				}
+				for _, update := range v.StopUpdates {
+					if update.DelaySeconds != 120 {
+						t.Errorf("stop %s: delay %ds, want 120s", update.StopID, update.DelaySeconds)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestEarlyVehicleBeforeMidnight(t *testing.T) {
+	// At 23:59 the first trip of tomorrow (00:01) is two minutes early.
+	files := maps.Clone(sampleGTFS)
+	files["stop_times.txt"] = strings.NewReplacer("09:10:00", "00:01:00", "09:20:00", "00:11:00").Replace(files["stop_times.txt"])
+	files["calendar_dates.txt"] = "service_id,date,exception_type\nW,20261125,2\n"
+	path := filepath.Join(t.TempDir(), "gtfs.zip")
+	writeZip(t, path, files)
+	s := NewStore(func() time.Time { return time.Date(2026, 11, 25, 20, 59, 0, 0, time.UTC) })
+	for _, id := range []string{"T1", ""} {
+		r := report("bus", 38.4189, 27.1287)
+		r.TripID = id
+		s.Upsert("feed", path, []VehicleReport{r})
+		v := s.Active("feed")[0]
+		if v.TripID != "T1" || v.DelaySeconds == nil || *v.DelaySeconds != -120 || len(v.StopUpdates) != 2 || v.StopUpdates[0].DelaySeconds != -120 {
+			t.Errorf("explicit %q: want -120s, got %+v", id, v)
+		}
+	}
+}
+
+func TestConcurrentReportsKeepNewest(t *testing.T) {
+	_, _, path := newTestStore(t)
+	started, resume := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool
+	s := NewStore(func() time.Time {
+		if first.CompareAndSwap(false, true) {
+			close(started)
+			<-resume
+			return t0.Add(-time.Minute)
+		}
+		return t0
+	})
+	done := make(chan int, 1)
+	go func() {
+		accepted, _ := s.Upsert("feed", path, []VehicleReport{
+			report("bus", 38.4189, 27.1287), report("second", 38.4189, 27.1287),
+		})
+		done <- accepted
+	}()
+	<-started
+	s.Upsert("feed", path, []VehicleReport{report("bus", 38.4350, 27.1686)})
+	s.Upsert("other", "", []VehicleReport{report("bus", 40, 29)})
+	close(resume)
+	if accepted := <-done; accepted != 1 {
+		t.Fatalf("accepted %d late reports, want only second", accepted)
+	}
+	got := s.Active("feed")
+	if len(got) != 2 || got[0].ID != "bus" || got[0].CurrentStopID != "S2" || !got[1].Timestamp.Equal(t0.Add(-time.Minute)) {
+		t.Fatalf("unexpected positions: %+v", got)
+	}
+	if other := s.Active("other"); len(other) != 1 || other[0].Latitude != 40 {
+		t.Fatalf("other feed changed: %+v", other)
+	}
+}
+
+func TestReportExpiresBeforeCommit(t *testing.T) {
+	now := t0
+	s := NewStore(func() time.Time {
+		current := now
+		now = t0.Add(2 * time.Second)
+		return current
+	})
+	old := t0.Add(-StaleAfter + time.Second)
+	r := report("bus", 38.4189, 27.1287)
+	r.RecordedAt = &old
+	if accepted, _ := s.Upsert("feed", "", []VehicleReport{r}); accepted != 0 {
+		t.Fatal("stored a position that expired during the push")
+	}
+}
+
+func TestAutomaticMatchWindowWithinBatch(t *testing.T) {
+	s, now, path := newTestStore(t)
+	atLimit := t0.Add(38 * time.Minute) // 09:50, thirty minutes after the final stop
+	reports := []VehicleReport{report("before", 38.4189, 27.1287), report("after", 38.4189, 27.1287)}
+	*now = atLimit
+	after := atLimit.Add(time.Second)
+	reports[0].RecordedAt, reports[1].RecordedAt = &atLimit, &after
+	if accepted, matched := s.Upsert("feed", path, reports); accepted != 2 || matched != 1 {
+		t.Fatalf("accepted %d matched %d, want 2 and 1", accepted, matched)
+	}
+	if got := s.Active("feed"); got[0].TripID != "" || got[1].TripID != "T1" {
+		t.Fatalf("wrong time window: %+v", got)
+	}
+}
+
+func TestConcurrentFleetCapacity(t *testing.T) {
+	s, _, path := newTestStore(t)
+	var wg sync.WaitGroup
+	var total atomic.Int32
+	for batch := range 6 {
+		wg.Go(func() {
+			reports := make([]VehicleReport, MaxBatch)
+			for i := range reports {
+				reports[i] = report(fmt.Sprintf("%d-%d", batch, i), 38.4189, 27.1287)
+			}
+			accepted, matched := s.Upsert("feed", path, reports)
+			total.Add(int32(accepted))
+			if accepted != matched {
+				t.Errorf("accepted %d matched %d", accepted, matched)
+			}
+			if active, matched := s.Counts("feed"); active != matched || active > MaxVehiclesPerFeed {
+				t.Errorf("active %d matched %d", active, matched)
+			}
+			positions := s.Active("feed")
+			for i := 1; i < len(positions); i++ {
+				if positions[i-1].ID >= positions[i].ID {
+					t.Error("unordered or duplicate vehicle")
+					break
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if total.Load() != MaxVehiclesPerFeed || len(s.Active("feed")) != MaxVehiclesPerFeed {
+		t.Fatalf("accepted %d vehicles, want %d", total.Load(), MaxVehiclesPerFeed)
+	}
+	v := s.Active("feed")[0]
+	if accepted, _ := s.Upsert("feed", path, []VehicleReport{report(v.ID, 38.4350, 27.1686)}); accepted != 1 {
+		t.Fatal("rejected update to existing vehicle at capacity")
+	}
+}
+
+func TestScheduleLoadFailureCanRetry(t *testing.T) {
+	s, _, path := newTestStore(t)
+	if err := os.WriteFile(path, []byte("broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s.schedule(path, t0) != nil {
+		t.Fatal("loaded a broken schedule")
+	}
+	writeZip(t, path, sampleGTFS)
+	if s.schedule(path, t0) == nil {
+		t.Fatal("cached a failed load")
+	}
+}
+
+func fleetFixture(b *testing.B) (*Store, string, []VehicleReport) {
+	b.Helper()
+	files := maps.Clone(sampleGTFS)
+	var trips, times strings.Builder
+	trips.WriteString("route_id,service_id,trip_id\n")
+	times.WriteString("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n")
+	for i := range 10000 {
+		fmt.Fprintf(&trips, "R1,W,T%d\n", i)
+		hour := i % 25
+		fmt.Fprintf(&times, "T%d,%02d:10:00,%02d:10:00,S1,1\nT%d,%02d:20:00,%02d:20:00,S2,2\n", i, hour, hour, i, hour, hour)
+	}
+	files["trips.txt"], files["stop_times.txt"] = trips.String(), times.String()
+	path := filepath.Join(b.TempDir(), "fleet.zip")
+	writeZip(b, path, files)
+	s := NewStore(func() time.Time { return t0 })
+	batch := make([]VehicleReport, MaxBatch)
+	for i := range batch {
+		batch[i] = VehicleReport{ID: fmt.Sprint(i), Latitude: 38.4189, Longitude: 27.1287}
+	}
+	if _, matched := s.Upsert("busy", path, batch); matched != len(batch) {
+		b.Fatalf("matched %d of %d", matched, len(batch))
+	}
+	s.Upsert("other", "", batch)
+	return s, path, batch
+}
+
+func BenchmarkFleetPush(b *testing.B) {
+	s, path, batch := fleetFixture(b)
+	for b.Loop() {
+		s.Upsert("busy", path, batch)
+	}
+}
+
+func BenchmarkFleetReadDuringPush(b *testing.B) {
+	s, path, batch := fleetFixture(b)
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				s.Upsert("busy", path, batch)
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for b.Loop() {
+		s.Counts("other")
 	}
 }

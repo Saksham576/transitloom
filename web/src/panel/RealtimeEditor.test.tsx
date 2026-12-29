@@ -12,3 +12,27 @@ it('does not imply a match rate when the agency has sent no positions', () => {
   expect(html).toContain('No vehicle positions')
   expect(html).not.toContain('%')
 })
+
+it('labels the private fleet and distinguishes waiting for data from an API failure', () => {
+  const status = {
+    revision: 'r1', lastAttemptAt: null, lastSuccessAt: null, nextAttemptAt: null, errorCode: null,
+    stats: { total: 0, stale: 0, valid: 0, future: 0, matched: 0 }, hasSchedule: false,
+  }
+  const waiting = renderToStaticMarkup(<FleetSummary active={0} matched={0} source="agencyApi" status={{ ...status, state: 'waiting' }} />)
+  expect(waiting).toContain('Agency vehicle API')
+  expect(waiting).toContain('Waiting for the first vehicle update.')
+  expect(waiting).not.toContain('GPS bridge')
+  const failed = renderToStaticMarkup(<FleetSummary active={2} matched={1} source="agencyApi" status={{ ...status, state: 'error' }} />)
+  expect(failed).toContain('The agency vehicle API could not be refreshed.')
+  expect(failed).toContain('50%')
+})
+
+it('shows the active source fetch times even when the fleet list is closed', () => {
+  const html = renderToStaticMarkup(<FleetSummary active={2} matched={1} source="agencyApi" status={{
+    state: 'live', revision: 'r1', lastAttemptAt: '2026-12-18T13:34:00Z', lastSuccessAt: '2026-12-18T13:34:00Z',
+    nextAttemptAt: null, errorCode: null, hasSchedule: false, stats: { total: 3, stale: 1, valid: 2, future: 0, matched: 1 },
+  }} />)
+  expect(html).toContain('Last successful fetch')
+  expect(html).toContain('No published schedule')
+  expect(html).toContain('1 stale')
+})

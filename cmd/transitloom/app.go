@@ -31,6 +31,7 @@ import (
 	"github.com/austeralabs/transitloom/internal/setup"
 	"github.com/austeralabs/transitloom/internal/site"
 	"github.com/austeralabs/transitloom/internal/updates"
+	"github.com/austeralabs/transitloom/internal/vehiclepull"
 )
 
 // app holds every module, connected. Commands and the server share it.
@@ -50,6 +51,8 @@ type app struct {
 	approval   *approval.Module
 	health     *health.Module
 	updates    *updates.Module
+
+	vehicleSources *vehiclepull.Runner
 }
 
 // open reads the configuration, connects, migrates and builds the modules.
@@ -71,11 +74,17 @@ func open(ctx context.Context) (*app, error) {
 	a.license = license.NewState(pool)
 	a.cities = cities.NewStore(pool, a.license.Licensed)
 	a.feeds = feeds.New(pool, cfg)
+	credentials, err := vehiclepull.LoadCredentials(cfg.VehicleSourceKeyFile)
+	if err != nil {
+		slog.Warn("vehicle source key file is unavailable or invalid, authenticated vehicle sources are disabled")
+	}
+	a.feeds.VehicleSecrets = credentials
 	a.accounts = accounts.New(pool, a.cities, a.feeds, cfg)
 	a.vehicles = realtime.NewStore(time.Now)
 	a.editing = editing.New(pool, a.feeds, cfg)
 	a.publishing = publishing.New(pool, a.cities, a.feeds, a.editing, cfg, a.accounts)
 	a.public = publicfeeds.New(a.cities, a.feeds, activeFeeds{a.publishing}, a.vehicles)
+	a.vehicleSources = vehiclepull.NewRunner(a.feeds, a.public, vehiclepull.NewClient(credentials), a.vehicles)
 	a.routing = routing.New(a.public.StopCodes(), a.public.Alerts())
 	a.setup = setup.New(cfg, a.cities, a.accounts)
 	a.approval = approval.New(pool, a.accounts, a.feeds, drafts{a.feeds, a.editing}, a.publishing)
@@ -112,7 +121,10 @@ func (a *app) routes() http.Handler {
 	a.public.Routes(mux)
 	a.health.Routes(mux, signedIn)
 	a.updates.Routes(mux, signedIn, auth.AdminOnly)
-	a.editing.Routes(mux, signedIn, editing.PanelDeps{Feeds: a.feeds, Audit: a.accounts, Publishing: a.publishing, Vehicles: a.vehicles})
+	a.editing.Routes(mux, signedIn, editing.PanelDeps{
+		Feeds: a.feeds, Audit: a.accounts, Publishing: a.publishing,
+		Vehicles: a.vehicles, VehicleSources: a.vehicleSources,
+	})
 	lines.New(a.editing, a.feeds, a.cities, a.accounts).Routes(mux, signedIn)
 
 	// Enterprise: each feature answers 403 license_required until a license is installed.
@@ -155,6 +167,12 @@ func serve(ctx context.Context, _ []string) error {
 	go a.publishing.RunScheduler(ctx)
 	go a.health.Run(ctx)
 	go a.updates.Run(ctx)
+	pullCtx, stopPulls := context.WithCancel(ctx)
+	pullsDone := make(chan struct{})
+	go func() {
+		defer close(pullsDone)
+		a.vehicleSources.Run(pullCtx)
+	}()
 
 	failed := make(chan error, len(servers))
 	for _, srv := range servers {
@@ -175,11 +193,13 @@ func serve(ctx context.Context, _ []string) error {
 	case <-ctx.Done():
 	case err = <-failed:
 	}
+	stopPulls()
 	shutdown, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	for _, srv := range servers {
 		_ = srv.Shutdown(shutdown)
 	}
+	<-pullsDone
 	return err
 }
 

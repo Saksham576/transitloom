@@ -40,6 +40,7 @@ var (
 
 // Module reads and writes feeds. Files are stored under the config's feeds directory.
 type Module struct {
+	VehicleSecrets   VehicleSecrets
 	pool             *pgxpool.Pool
 	dir              string
 	validator        string

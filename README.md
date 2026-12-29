@@ -350,11 +350,98 @@ This rebuilds the exact earlier data with the same checks as any publish. Schedu
 
 ## Live data
 
-Each feed supports three live-data sources on the panel's **Live data** tab, alone or combined:
+In **Live data**, choose **Show fleet** to see positions from the last five minutes. The fleet summary, list and map use the agency vehicle API when enabled and the GPS bridge otherwise. The list and map refresh every 15 seconds while visible. They exclude vehicles from external GTFS-RT sources. **Position time** is the report timestamp, while **Panel refreshed at** shows when the panel last received data from the server.
+
+Search by vehicle ID or filter by line and trip match. Select a vehicle in either view to see its nearby stop and estimated deviation from the timetable. The map covers every page of results. Select a numbered cluster to zoom in or **Show all** to reset the view. On smaller screens, switch between **List** and **Map**. If the map cannot load, the list remains available.
+
+The **Live data** tab also manages three sources for passengers. These work independently of the panel's fleet selection.
 
 - **Passenger alerts:** operators can publish immediate service alerts (delays, detours, suspended or modified service) for the whole agency, a line or a stop, with an optional end time. Alerts appear at once on `/v1/plan` legs and as GTFS-RT `Alert` entities on `/feeds/<feed id>/gtfs-rt` without rebuilding the routing engine.
 - **Vehicle GPS bridge (`POST /v1/realtime/<feed id>/vehicles`):** agencies without an existing GTFS-RT server can push raw vehicle coordinates (`id`, `latitude`, `longitude`, optional `line` or `tripId`, `bearing`, `speedKmh`, `recordedAt`) authenticated with `X-Vehicle-Key`, the feed's own vehicle key that an `admin` or the feed's editor creates on the **Live data** tab. The key is shown once; a new one replaces the old at once. The city's API key is not accepted, so API customers can read routes but never write positions. Transitloom matches each vehicle to an active scheduled trip in the published GTFS, estimates stop-time delays and serves standard GTFS-RT v2.0 `VehiclePosition` and `TripUpdate` entities for 5 minutes after recording. Send `recordedAt` as an RFC 3339 string (for example `2026-11-25T06:12:00Z`). If omitted, the server uses `timestamp` in the same format or, if neither is supplied, the receipt time. Reports more than 5 minutes old, more than 2 minutes ahead of the server, or older than the vehicle’s current position are ignored.
 - **External GTFS-RT address:** a feed can also point to an upstream GTFS-RT URL, read by the routing engine at publish time (publish from the panel to apply a URL change to the engine at once). Trip IDs in the upstream feed must match the published GTFS. When an upstream URL is unreachable, the engine falls back to scheduled times until it answers again; treat engine logs as secret if the URL carries an access key.
+
+### Managing an agency vehicle API
+
+Each feed can have one private vehicle API. Only the city's administrators and editors assigned to the feed can manage it.
+
+1. Open **Live data → Data connections → Agency vehicle API**. Enter the public HTTPS address, choose authentication and enter the key in its own field if required. The default polling interval is 30 seconds.
+2. Choose **Test connection** to check the response and trip matches without changing the live fleet. The Transitloom server contacts the agency. Panel refreshes only read the local snapshot.
+3. Select **Use this API for fleet tracking** and choose **Save and enable**. Check **Last successful fetch** and **Next attempt** in the fleet overview. If the agency rejects access, correct the settings and save to resume polling.
+4. Clear the checkbox and save to return to GPS. **Delete connection** also removes the stored credential. Neither action changes passenger feeds.
+
+For programmatic access, use a signed-in panel session and the following endpoints under `/admin/v1/feeds/{feedID}`.
+
+| Method and path | Behavior |
+|---|---|
+| `GET /vehicle-source` | Returns `{"configured":false}` or the settings, `hasSecret`, `revision` and an `ETag`. An enabled source includes `sourceStatus`. |
+| `POST /vehicle-source/test` | Fetches and matches a draft once. Returns `hasSchedule` and `stats` with total, valid, stale, future and matched counts. Leaves the configuration, polling schedule and fleet unchanged. |
+| `PUT /vehicle-source` | Saves the settings and updates polling immediately. Set `enabled` to false to switch the panel back to GPS while keeping the configuration. |
+| `DELETE /vehicle-source` | Send the saved `ETag` as `If-Match` to stop polling and remove the settings and credential. |
+
+For example, test this JSON with the agency's address before sending it to the save endpoint.
+
+```json
+{"enabled":true,"url":"https://agency.example/vehicles","authKind":"none","intervalSeconds":30}
+```
+
+Include `revision` from the last read when updating or testing an existing configuration. For authenticated sources, provide `secret` on creation or replacement. Omit it to reuse a saved credential for the same URL and authentication method. Responses exclude credentials. History records the action and feed without the URL or credential. A revision conflict returns HTTP 409. Provider failures during a test return HTTP 422 with an `errorCode`, even if the provider rejected the credentials. HTTP 401 indicates a missing or expired panel session.
+
+`GET /vehicles` and `GET /service-alerts` both report `source` as `gps` or `agencyApi`. For `agencyApi`, `sourceStatus` includes the revision, state (`waiting`, `live` or `error`), attempt and success times, next attempt, error code and matching report. The list starts empty and stays on the agency API during an outage. Private positions never enter public GTFS-RT feeds or affect their live indicator.
+
+### Agency API polling and credentials
+
+Only `transitloom serve` polls enabled sources. Run a single serving process per installation.
+
+The server reloads enabled sources at startup and checks for changes every 30 seconds. It spreads initial requests over 15 seconds and allows one outstanding request per feed and four in total, including connection tests. Each HTTPS GET has a 10-second deadline. A successful response must be HTTP 200 with `application/json`, at most 5 MiB after decompression and up to 2,000 vehicles. Redirects are rejected.
+
+Successful responses replace the private in-memory list. An explicit `{"vehicles":[]}` clears it. Failed requests preserve the last good positions until five minutes after their measurement times. Polling runs every 15, 30 or 60 seconds. Network and server failures double the interval up to five minutes. For 429 and 503, a [Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3) deadline can extend the wait. A 401 or 403 pauses polling until the configuration changes or the server restarts. Restarting clears the list and retry state.
+
+Each vehicle needs a unique `id`, WGS84 `latitude` and `longitude`, and an RFC 3339 measurement time in `recordedAt`. Use the published GTFS route ID or short name for `line` and the assigned GTFS trip ID for `tripId`. Omit either field if unknown. The optional `serviceStatus` describes the vehicle's duty at measurement time.
+
+```json
+{
+  "vehicles": [
+    {"id":"bus-12","latitude":38.4189,"longitude":27.1287,"recordedAt":"2026-12-18T09:12:00+03:00","line":"M1","tripId":"T1","serviceStatus":"inService"},
+    {"id":"bus-15","latitude":38.4195,"longitude":27.1293,"recordedAt":"2026-12-18T09:12:00+03:00","serviceStatus":"outOfService"}
+  ]
+}
+```
+
+The snapshot decoder accepts `inService`, `outOfService` and `unknown`. Omission means `unknown`. The new private fleet matcher retains the position and withholds the trip for an invalid status or an explicit `outOfService`, even when a trip ID is present. It checks reported trips against the line, local service day, trip window and distance to a stop. A plausible code alone cannot prove the actual dispatch assignment.
+
+This matching policy is currently available through `Store.PrepareFleet` for testing. Live polling and connection tests still use the original matcher. The GPS push endpoint does not use `serviceStatus`.
+
+Use a public HTTPS endpoint on port 443 with no user information, query or fragment. Keep credentials out of the path. The available modes are `none`, `bearer` (`Authorization: Bearer …`) and `apiKey` (`X-API-Key`). A token must contain 1–8,192 printable ASCII characters without spaces. Changing the exact URL or authentication method requires a new credential for authenticated access. Switching to `none` removes the stored credential.
+
+Transitloom uses [AES-256-GCM with a random nonce](https://pkg.go.dev/crypto/cipher#NewGCMWithRandomNonce) to bind each encrypted credential to its feed, URL and authentication method. Set `TRANSITLOOM_VEHICLE_SOURCE_KEY_FILE` to a file containing exactly 32 random binary bytes. The server reads it at startup. Without a usable key, authenticated requests fail closed and operators can still disable or remove a source.
+
+For a first installation on Linux, run the following as root. The existence check protects an existing key. Keep an independent, access-controlled backup of the key outside the installation.
+
+```bash
+install -d -m 0700 /etc/transitloom/vehicle-source
+(
+  set -eu
+  umask 077
+  key=/etc/transitloom/vehicle-source/vehicle-source.key
+  test ! -e "$key"
+  openssl rand -out "$key" 32
+  chown 10001:10001 "$key"
+  chmod 0400 "$key"
+)
+```
+
+For the server Compose installation, set `TRANSITLOOM_VEHICLE_SOURCE_KEY_FILE=/run/secrets/vehicle-source.key` in `.env`. Add this read-only file mount to `compose.override.yaml` next to `compose.yaml`, then run `docker compose up -d api`. For a native installation, use the host path and give the service account read access.
+
+```yaml
+services:
+  api:
+    volumes:
+      - /etc/transitloom/vehicle-source/vehicle-source.key:/run/secrets/vehicle-source.key:ro
+```
+
+**Recovery and rotation.** The standard backup includes the database, `.env` and `DATA_DIR`. Store the key and the override separately. Restore the matching key and mount before starting the recovered API. If the key is lost, obtain replacement credentials from each agency. Generating another key alone cannot unlock existing records.
+
+For planned rotation, disable authenticated sources, back up the database and retain its corresponding key separately. Create a fresh key at a new path, update the mount and run `docker compose up -d --force-recreate api`. Save a replacement credential for every affected source, including previously disabled ones. Verify each credential before resuming its original schedule. Revoke superseded tokens and keep previous installation keys only while their backups require them. See the [OWASP guidance on secret rotation and recovery](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html).
 
 ## Feed addresses
 
@@ -418,6 +505,14 @@ Database tests run when `TRANSITLOOM_TEST_DATABASE_URL` points at a PostgreSQL s
 docker run -d --name transitloom-gotest -e POSTGRES_PASSWORD=test -p 5434:5432 postgres:18-alpine
 TRANSITLOOM_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5434/postgres go test ./...
 ```
+
+To run the optional vehicle API pilot, use the same test database. It creates a synthetic timetable and two private agencies, serves vehicle JSON over local HTTPS and checks 0, 1, 500 and 2,000 vehicles per agency. No agency credentials or GPS devices are needed.
+
+```bash
+TRANSITLOOM_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5434/postgres go test -tags pilot -count=1 -v -run '^TestPilot' ./internal/vehiclepull
+```
+
+The load test runs 30 paired pulls per case with the wait between pulls removed. It times local HTTP responses for five concurrent panel readers after each pull. The disconnect test runs on real timers for about 45 seconds. The longer outage and 30-minute freshness tests use a virtual clock. Read the accuracy counts in the verbose output before choosing a feed. A passing run checks the test setup and baseline behavior. Deliberately delayed buses, incorrect trip IDs and off-duty vehicles can still produce incorrect matches.
 
 The web app's tests, lint and build:
 

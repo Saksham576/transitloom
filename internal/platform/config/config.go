@@ -20,6 +20,8 @@ type Config struct {
 	RedirectListen string
 	// DatabaseURL is a PostgreSQL URL: postgres://user:password@host:5432/db.
 	DatabaseURL string
+	// VehicleSourceKeyFile names the optional binary key for agency API credentials.
+	VehicleSourceKeyFile string
 	// DataDir holds feed files, maps, releases with their engines' data, certificates and the backup marker.
 	DataDir string
 	// ValidatorScript runs the GTFS validator.
@@ -60,6 +62,8 @@ func Load() (Config, error) {
 		HeartbeatURL:    os.Getenv("TRANSITLOOM_HEARTBEAT_URL"),
 		CertificateFile: os.Getenv("TRANSITLOOM_CERTIFICATE_FILE"),
 		UpdateCheck:     os.Getenv("TRANSITLOOM_UPDATE_CHECK") != "off",
+
+		VehicleSourceKeyFile: os.Getenv("TRANSITLOOM_VEHICLE_SOURCE_KEY_FILE"),
 	}
 	if c.DatabaseURL == "" {
 		return c, fmt.Errorf("TRANSITLOOM_DATABASE_URL is not set")
