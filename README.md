@@ -1,10 +1,25 @@
 # Transitloom
 
-[Türkçe](README.tr.md) · [Try the demo locally](#run-locally) · [Contribute without coding](#contribute-without-coding) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/austeralabs/transitloom/discussions)
+[Türkçe](README.tr.md) · [Tokyo demo](#tokyo-demo) · [Run locally](#run-locally) · [Contribute without coding](#contribute-without-coding) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/austeralabs/transitloom/discussions)
 
 **No city's buses should be missing from the map.**
 
 Transitloom helps transit agencies check, edit and publish timetables and live updates on their own servers. Staff can start with a GTFS file, a URL or a blank page, preview journeys and share stable feed addresses with Google Maps, Moovit and other rider apps.
+
+## Tokyo demo
+
+**Would you change twice to save six minutes?** From Kinshicho to Monzen-nakacho, Transitloom found a 30-minute trip on bus 東22 and a 24-minute option with two transfers. Both include walking. [Tell us which you’d take and why](https://github.com/austeralabs/transitloom/discussions/21).
+
+<details>
+<summary>Watch the 40-second panel tour · GTFS checks, stops and route preview</summary>
+
+![Tokyo panel tour showing Toei checks, the 09:00 bus stop and two itineraries for a departure at 08:58 on 1 January 2027](docs/community/tokyo-en.gif)
+
+</details>
+
+[Open the GIF](docs/community/tokyo-en.gif) · [Repeat the search and check the data](docs/community/tokyo.md#english)
+
+Independent timetable preview for 1 January 2027, 08:58 JST. Based on [Toei Bus](https://ckan.odpt.org/dataset/b_bus_gtfs_jp-toei) and [Toei Rail](https://ckan.odpt.org/dataset/train-toei) from the Bureau of Transportation, Tokyo Metropolitan Government via ODPT ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Covers Toei services only.
 
 ## Contribute without coding
 
