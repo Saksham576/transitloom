@@ -163,7 +163,8 @@ func (m *Module) fetch(ctx context.Context) ([]Release, error) {
 		if r.Draft || r.Prerelease || !ok || !newer(v, current) || !strings.HasPrefix(r.URL, "https://github.com/") {
 			continue
 		}
-		notes := r.Body
+		// The panel shows plain text, so the marks of GitHub's generated headings go.
+		notes := strings.NewReplacer("\n## ", "\n", "**", "").Replace(r.Body)
 		if len(notes) > maxNotes {
 			notes = notes[:maxNotes] + "…"
 		}

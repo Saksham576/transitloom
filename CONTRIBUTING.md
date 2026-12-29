@@ -38,13 +38,13 @@ npm --prefix web test && npm --prefix web run lint && npm --prefix web run build
 
 ## Releases
 
-A release is a version tag of the form `vX.Y.Z`. Write the release notes in the tag, because the panel shows them to administrators, so the tag must be annotated:
+A release is a version tag of the form `vX.Y.Z`. Write a short summary for administrators in the tag, so the tag must be annotated. GitHub adds the pull requests merged since the last release, with their authors. The panel shows both:
 
 ```bash
-git tag -a v0.2.0 -m "Release notes" && git push origin v0.2.0
+git tag -a v0.2.0 -m "Summary" && git push origin v0.2.0
 ```
 
-Pushing the tag runs `.github/workflows/release.yml`. It builds the image for amd64 and arm64 with that version, pushes it to GitHub Container Registry, signs it with cosign (keyless, for the workflow's identity) and creates the GitHub release from the tag's message. The release is created last, so the panels offer only releases whose image is signed. Servers accept only images signed for their tag by this workflow.
+Pushing the tag runs `.github/workflows/release.yml`. It builds the image for amd64 and arm64 with that version, pushes it to GitHub Container Registry, signs it with cosign (keyless, for the workflow's identity) and creates the GitHub release from the tag's message and the merged pull requests. A pull request's title becomes its line in the notes, so write it for the people who read them. Commits pushed without a pull request are not listed. The release is created last, so the panels offer only releases whose image is signed. Servers accept only images signed for their tag by this workflow.
 
 ## Core and Enterprise
 

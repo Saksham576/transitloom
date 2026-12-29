@@ -14,7 +14,7 @@ import (
 
 const releasesJSON = `[
  {"tag_name":"v0.3.0","name":"Third","body":"notes 3","html_url":"https://github.com/x/releases/3","published_at":"2026-12-01T00:00:00Z"},
- {"tag_name":"v0.10.0","name":"Tenth","body":"notes 10","html_url":"https://github.com/x/releases/10","published_at":"2026-12-02T00:00:00Z"},
+ {"tag_name":"v0.10.0","name":"Tenth","body":"Summary\n\n## What's Changed\n* fix: C# names by @a\n\n**Full Changelog**: https://github.com/x","html_url":"https://github.com/x/releases/10","published_at":"2026-12-02T00:00:00Z"},
  {"tag_name":"v0.4.0-rc.1","name":"rc","prerelease":true},
  {"tag_name":"v0.5.0","name":"draft","draft":true},
  {"tag_name":"v0.2.0","name":"Current"},
@@ -58,6 +58,9 @@ func TestOnlyNewerPublishedReleasesNewestFirst(t *testing.T) {
 	}
 	if len(got) != 2 || got[0] != "0.10.0" || got[1] != "0.3.0" {
 		t.Fatalf("releases = %v, want [0.10.0 0.3.0]", got)
+	}
+	if want := "Summary\n\nWhat's Changed\n* fix: C# names by @a\n\nFull Changelog: https://github.com/x"; st.Releases[0].Notes != want {
+		t.Fatalf("notes = %q, want %q", st.Releases[0].Notes, want)
 	}
 }
 
